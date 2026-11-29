@@ -4,6 +4,15 @@ Este arquivo contém **somente** roteiros ainda pendentes de aceite em aparelho.
 Após validação, registrar o resultado na mudança correspondente, atualizar
 [BACKLOG.md](BACKLOG.md) e remover o roteiro daqui. O Git preserva o histórico.
 
+## [ ] Gateway Webapp — Legacy e Webapp isolada
+
+- Pareie cada modo e abra uma conversa retomada; confira mensagens anteriores.
+- Envie uma mensagem uma vez e confira o recibo enfileirado e a resposta.
+- Durante uma resposta, confira uma ferramenta ao vivo e sua saída.
+- Coloque o app em background, retorne e confira a continuidade do turno.
+- Interrompa a conexão e reconecte; confira que o texto não foi enviado outra vez.
+- Prepare um anexo simples e envie uma mensagem que o referencia.
+
 ## [ ] A80 — comandos do gateway na conversa
 
 - Em uma conversa, digite `/sta`, selecione `/status` e envie: conferir o

@@ -40,7 +40,10 @@ usados seguem iguais; o que mudou está nas seções seguintes.
   recusado (`tui_gateway/ws_legacy_fallback.py:31-58`); clarify usa
   `clarify.respond`. O cliente registra a flag e o diagnóstico de conexão a
   mostra. Só `gateway/run_api.py:97` liga esse modo; o `hermes dashboard` do
-  Docker não.
+  Docker não. No modo authority, `session.resume` recebe somente
+  `{session_id}`; o caminho legado conserva os campos próprios de cada chamada.
+  `prompt.submit` requer `input_id` junto a `session_id` e `text`; o Mobile gera
+  um identificador novo por envio lógico.
 
 ## Pendente
 
