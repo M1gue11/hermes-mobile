@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -94,6 +96,50 @@ class _HermesMarkdownState extends State<HermesMarkdown> {
   Widget? _desenho;
   Object? _assinatura;
 
+  /// O turno acabou de concluir e a cauda ainda seca: ela segue como
+  /// [_TailParagraph], já sem a marca, até a tinta ficar plena. Trocar antes
+  /// pelo `MarkdownBody` faria os últimos glifos pularem de meio-tom para tinta
+  /// cheia.
+  bool _secando = false;
+  Timer? _prazoDaSecagem;
+
+  @override
+  void didUpdateWidget(HermesMarkdown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.streaming) {
+      _encerrarSecagem();
+    } else if (oldWidget.streaming) {
+      final blocos = splitMarkdownStream(_prepareObsidianMarkdown(widget.data));
+      final ultimo = blocos.isEmpty ? null : blocos.last;
+      _secando = ultimo is MarkdownProse && _paragrafoSimples(ultimo.source);
+      if (_secando) {
+        _prazoDaSecagem = Timer(
+          HermesMotion.revelar * 3,
+          () => _encerrarSecagem(reconstruir: true),
+        );
+      }
+    }
+  }
+
+  void _encerrarSecagem({bool reconstruir = false}) {
+    _prazoDaSecagem?.cancel();
+    _prazoDaSecagem = null;
+    if (!_secando) return;
+    if (reconstruir && mounted) {
+      setState(() => _secando = false);
+    } else {
+      _secando = false;
+    }
+  }
+
+  void _tintaSecou() => _encerrarSecagem(reconstruir: true);
+
+  @override
+  void dispose() {
+    _prazoDaSecagem?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = HermesTokens.of(context);
@@ -109,6 +155,7 @@ class _HermesMarkdownState extends State<HermesMarkdown> {
       tempero,
       data,
       widget.streaming,
+      _secando,
       widget.spinner,
       widget.persona.displayName,
     );
@@ -156,7 +203,7 @@ class _HermesMarkdownState extends State<HermesMarkdown> {
           tokens,
           folha,
           scale,
-          marca: widget.streaming && ultimo,
+          marca: (widget.streaming || _secando) && ultimo,
         ),
       );
     }
@@ -183,7 +230,7 @@ class _HermesMarkdownState extends State<HermesMarkdown> {
     // Turno encerrado: não há mais cauda, o documento inteiro é final. Sem esta
     // linha o último bloco de **toda** resposta já pronta seria reconstruído a
     // cada quadro da thread, que é o que pesava ao rolar a conversa.
-    final cacheavel = bloco.settled || !widget.streaming;
+    final cacheavel = bloco.settled || !(widget.streaming || _secando);
     if (cacheavel && !marca) {
       return _cache.putIfAbsent(
         bloco.source,
@@ -212,7 +259,8 @@ class _HermesMarkdownState extends State<HermesMarkdown> {
     if (marca && bloco is MarkdownProse && _paragrafoSimples(bloco.source)) {
       return _TailParagraph(
         source: bloco.source,
-        spinner: widget.spinner,
+        spinner: widget.streaming ? widget.spinner : null,
+        onSettled: _secando ? _tintaSecou : null,
         folha: folha,
         scale: scale,
       );
@@ -647,12 +695,17 @@ class _TailParagraph extends StatelessWidget {
     required this.spinner,
     required this.folha,
     required this.scale,
+    this.onSettled,
   });
 
   final String source;
-  final String spinner;
+
+  /// Nulo depois que o turno concluiu: a marca sai, e a cauda só espera a
+  /// tinta secar antes de voltar ao `MarkdownBody`.
+  final String? spinner;
   final MarkdownStyleSheet folha;
   final double scale;
+  final VoidCallback? onSettled;
 
   @override
   Widget build(BuildContext context) {
@@ -669,52 +722,66 @@ class _TailParagraph extends StatelessWidget {
       _acumularSpans(documento.parseInline(texto), spans, folha, base, t);
     }
 
-    spans.add(
-      WidgetSpan(
-        alignment: PlaceholderAlignment.middle,
-        child: Padding(
-          padding: EdgeInsets.only(left: 3 * scale),
-          child: _MarcaDeEscrita(spinner: spinner, scale: scale),
+    final marca = spinner;
+    if (marca != null) {
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: EdgeInsets.only(left: 3 * scale),
+            child: _MarcaDeEscrita(spinner: marca, scale: scale),
+          ),
+        ),
+      );
+    }
+
+    final paragrafo = TextSpan(style: base, children: spans);
+    // A tinta repinta a cada quadro enquanto seca; a fronteira impede que isso
+    // arraste o resto da mensagem junto.
+    return RepaintBoundary(
+      child: StreamingInk(
+        text: paragrafo.toPlainText(),
+        layoutSignature: Object.hash(
+          base,
+          MediaQuery.textScalerOf(context),
+          Directionality.of(context),
+        ),
+        onSettled: onSettled,
+        child: RichText(
+          // `RichText` cru não lê o escalonador do [MediaQuery] sozinho, ao
+          // contrário do `Text`. Sem isto a cauda sairia menor que o markdown
+          // já decidido logo acima dela.
+          textScaler: MediaQuery.textScalerOf(context),
+          textAlign: TextAlign.start,
+          text: paragrafo,
         ),
       ),
-    );
-
-    final richText = RichText(
-      // `RichText` cru não lê o escalonador do [MediaQuery] sozinho, ao
-      // contrário do `Text`. Sem isto a cauda sairia menor que o markdown já
-      // decidido logo acima dela.
-      textScaler: MediaQuery.textScalerOf(context),
-      textAlign: TextAlign.start,
-      text: TextSpan(style: base, children: spans),
-    );
-    final plainText = (richText.text as TextSpan).toPlainText(
-      includePlaceholders: false,
-    );
-    return StreamingInk(
-      text: plainText,
-      layoutSignature: Object.hash(
-        base,
-        MediaQuery.textScalerOf(context),
-        Directionality.of(context),
-      ),
-      child: richText,
     );
   }
 }
 
-/// Dá tempo à tinta do parágrafo simples para assentar. Os demais finais
-/// estruturais (listas, tabelas, código e callouts) continuam instantâneos:
-/// esta solução conservadora só conhece o RenderParagraph da cauda manual.
+/// Tinta que seca atrás do ponto de escrita.
+///
+/// Uma frente persegue o fim do texto com mola criticamente amortecida, então
+/// rajadas irregulares de tokens viram um traço de velocidade contínua. Cada
+/// glifo nasce transparente no instante em que a frente o cruza e seca em
+/// [HermesMotion.revelar] pela [HermesMotion.curvaTinta]: o rastro molhado
+/// fica mais longo quando o modelo escreve rápido e encolhe quando ele pausa.
+/// A frente só anda para a frente, então o que já foi visto nunca reapaga.
 @visibleForTesting
 class StreamingInk extends StatefulWidget {
   const StreamingInk({
     super.key,
     required this.text,
     required this.layoutSignature,
+    this.onSettled,
     required this.child,
   });
   final String text;
   final Object layoutSignature;
+
+  /// Chamado no fim do quadro em que toda a tinta ficou plena.
+  final VoidCallback? onSettled;
   final Widget child;
 
   @override
@@ -723,10 +790,14 @@ class StreamingInk extends StatefulWidget {
 
 class _StreamingInkState extends State<StreamingInk>
     with SingleTickerProviderStateMixin {
-  late final Ticker _ticker = createTicker((elapsed) {
-    _render?.tick(elapsed);
-  });
+  late final Ticker _ticker = createTicker((_) => _render?.tick());
   _RenderStreamingInk? _render;
+
+  void _assentou() {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onSettled?.call();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -736,6 +807,7 @@ class _StreamingInkState extends State<StreamingInk>
       enabled: !reduceMotionOf(context) && TickerMode.valuesOf(context).enabled,
       ticker: _ticker,
       onRender: (render) => _render = render,
+      onSettled: widget.onSettled == null ? null : _assentou,
       child: widget.child,
     );
   }
@@ -756,6 +828,7 @@ class _StreamingInkRender extends SingleChildRenderObjectWidget {
     required this.enabled,
     required this.ticker,
     required this.onRender,
+    required this.onSettled,
     required super.child,
   });
   final String text;
@@ -763,10 +836,17 @@ class _StreamingInkRender extends SingleChildRenderObjectWidget {
   final bool enabled;
   final Ticker ticker;
   final ValueChanged<_RenderStreamingInk> onRender;
+  final VoidCallback? onSettled;
 
   @override
   _RenderStreamingInk createRenderObject(BuildContext context) {
-    final render = _RenderStreamingInk(text, layoutSignature, enabled, ticker);
+    final render = _RenderStreamingInk(
+      text,
+      layoutSignature,
+      enabled,
+      ticker,
+      onSettled,
+    );
     onRender(render);
     return render;
   }
@@ -777,18 +857,21 @@ class _StreamingInkRender extends SingleChildRenderObjectWidget {
       ..text = text
       ..layoutSignature = layoutSignature
       ..enabled = enabled
-      ..ticker = ticker;
+      ..ticker = ticker
+      ..onSettled = onSettled;
     onRender(render);
   }
 }
 
-class _InkBatch {
-  _InkBatch(this.start, this.end);
-  final int start;
-  final int end;
-  List<ui.TextBox> boxes = const [];
-  Duration born = Duration.zero;
+class _Glifo {
+  const _Glifo(this.inicio, this.fim, this.caixa);
+  final int inicio;
+  final int fim;
+  final Rect caixa;
 }
+
+/// Instante (s) em que a frente estava em [posicao].
+typedef _Amostra = ({double tempo, double posicao});
 
 class _RenderStreamingInk extends RenderProxyBox {
   _RenderStreamingInk(
@@ -796,38 +879,43 @@ class _RenderStreamingInk extends RenderProxyBox {
     this._layoutSignature,
     this._enabled,
     this._ticker,
+    this._onSettled,
   );
+
+  /// Frequência natural da mola. Em regime, a frente anda ~2/ω s atrás.
+  static const _omega = 16.0;
+
+  /// Atraso máximo, em unidades de texto: depois de uma retomada ou de uma
+  /// rajada enorme a frente salta, para nunca formar fila de leitura.
+  static const _folgaMaxima = 160.0;
+
+  /// Texto inicial até este tamanho é escrita nova e seca à vista; maior que
+  /// isso é retomada, e chega pronto.
+  static const _semente = 24;
+
   String _text;
   Object _layoutSignature;
   bool _enabled;
   Ticker _ticker;
+  VoidCallback? _onSettled;
   bool _resetPending = false;
-  String _laidOutText = '';
-  final List<_InkBatch> _batches = [];
-  Duration _elapsed = Duration.zero;
   BoxConstraints? _lastConstraints;
 
-  set layoutSignature(Object value) {
-    if (_layoutSignature == value) return;
-    _layoutSignature = value;
-    _resetPending = true;
-    _flush();
-    markNeedsLayout();
-  }
+  bool _semeado = false;
+  double _fim = 0;
+  double _frente = 0;
+  double _velocidade = 0;
+  double _agora = 0;
 
-  set ticker(Ticker value) {
-    if (identical(value, _ticker)) return;
-    _ticker.stop();
-    _ticker = value;
-    _syncTicker();
-  }
+  /// Por onde a frente passou na última janela de secagem, em ordem.
+  final List<_Amostra> _rastro = [];
+  List<_Glifo> _glifos = const [];
 
-  set enabled(bool value) {
-    if (_enabled == value) return;
-    _enabled = value;
-    if (!value) _flush();
-    _syncTicker();
-  }
+  static double get _secagem => HermesMotion.revelar.inMicroseconds / 1e6;
+
+  bool get _assentado =>
+      _frente >= _fim &&
+      (_rastro.isEmpty || _agora - _rastro.last.tempo >= _secagem);
 
   set text(String value) {
     if (_text == value) return;
@@ -835,36 +923,103 @@ class _RenderStreamingInk extends RenderProxyBox {
     markNeedsLayout();
   }
 
-  void tick(Duration elapsed) {
-    _elapsed = SchedulerBinding.instance.currentSystemFrameTimeStamp;
-    _batches.removeWhere(
-      (batch) =>
-          _elapsed - batch.born >= HermesMotion.estado || _batches.length > 24,
-    );
-    if (_batches.isEmpty) {
+  set layoutSignature(Object value) {
+    if (_layoutSignature == value) return;
+    _layoutSignature = value;
+    _resetPending = true;
+    markNeedsLayout();
+  }
+
+  set enabled(bool value) {
+    if (_enabled == value) return;
+    _enabled = value;
+    if (!value) _assentar();
+  }
+
+  set ticker(Ticker value) {
+    if (identical(value, _ticker)) return;
+    _ticker.stop();
+    _ticker = value;
+    _sincronizar();
+  }
+
+  set onSettled(VoidCallback? value) {
+    if (value == _onSettled) return;
+    _onSettled = value;
+    if (value != null && _semeado && _assentado) value();
+  }
+
+  double _relogio() =>
+      SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds /
+      1e6;
+
+  void _assentar() {
+    _frente = _fim;
+    _velocidade = 0;
+    _rastro.clear();
+    _glifos = const [];
+    if (_ticker.isActive) _ticker.stop();
+    markNeedsPaint();
+    _onSettled?.call();
+  }
+
+  void _sincronizar() {
+    final animar = _enabled && attached && !_assentado;
+    if (animar && !_ticker.isActive) {
+      _ticker.start();
+    } else if (!animar && _ticker.isActive) {
       _ticker.stop();
     }
-    markNeedsPaint();
   }
 
-  void _flush() {
-    _batches.clear();
-    _ticker.stop();
-    markNeedsPaint();
+  void _marcar(double posicao) {
+    final ultima = _rastro.isEmpty ? null : _rastro.last;
+    if (ultima != null && ultima.posicao >= posicao) return;
+    _rastro.add((tempo: _agora, posicao: posicao));
   }
 
-  void _syncTicker() {
-    if (_enabled && _batches.isNotEmpty && !_ticker.isActive) {
-      _ticker.start();
-    } else if ((!_enabled || _batches.isEmpty) && _ticker.isActive) {
-      _ticker.stop();
+  /// Esquece o que já secou, guardando uma amostra de âncora antes da janela.
+  void _podar() {
+    final limite = _agora - _secagem;
+    var corte = 0;
+    while (corte + 1 < _rastro.length && _rastro[corte + 1].tempo <= limite) {
+      corte++;
+    }
+    if (corte > 0) _rastro.removeRange(0, corte);
+  }
+
+  void tick() {
+    final antes = _agora;
+    _agora = _relogio();
+    final dt = math.max(0.0, _agora - antes);
+
+    if (_frente < _fim) {
+      // Solução exata da mola criticamente amortecida: estável com qualquer
+      // dt, inclusive depois de um quadro perdido.
+      final e = _frente - _fim;
+      final k = _velocidade + _omega * e;
+      final decaimento = math.exp(-_omega * dt);
+      _frente = math.max(_frente, _fim + (e + k * dt) * decaimento);
+      _velocidade = math.max(0.0, (_velocidade - _omega * k * dt) * decaimento);
+      if (_fim - _frente < 0.05) {
+        _frente = _fim;
+        _velocidade = 0;
+      }
+      _marcar(_frente);
+    }
+    _podar();
+
+    if (_assentado) {
+      _assentar();
+    } else {
+      markNeedsPaint();
     }
   }
 
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
-    _syncTicker();
+    _sincronizar();
   }
 
   @override
@@ -875,125 +1030,207 @@ class _RenderStreamingInk extends RenderProxyBox {
 
   @override
   void performLayout() {
-    if (_lastConstraints != null && _lastConstraints != constraints) {
-      _resetPending = true;
-      _flush();
-    }
+    final mudouLargura =
+        _lastConstraints != null && _lastConstraints != constraints;
     _lastConstraints = constraints;
     super.performLayout();
+    final reset = _resetPending || mudouLargura;
+    _resetPending = false;
+
     final paragraph = child;
     if (paragraph is! RenderParagraph) {
-      _flush();
-      _laidOutText = _text;
+      _fim = _text.length.toDouble();
+      _assentar();
       return;
     }
-    final actual = paragraph.text.toPlainText(includePlaceholders: false);
-    final previous = _laidOutText;
-    final reset = _resetPending;
-    _resetPending = false;
-    if (reset ||
-        !_enabled ||
-        _hasOverhangingInk(paragraph.text) ||
-        previous.isEmpty ||
-        !actual.startsWith(previous) ||
-        !_text.startsWith(previous) ||
-        !_graphemeBoundary(actual, previous.length)) {
-      _flush();
-    } else if (actual.length > previous.length) {
-      _elapsed = SchedulerBinding.instance.currentSystemFrameTimeStamp;
-      final batch = _InkBatch(previous.length, actual.length)..born = _elapsed;
-      _batches.add(batch);
-      if (_batches.length > 24) _batches.removeAt(0);
-      _syncTicker();
+    // Com placeholders o deslocamento bate com o do parágrafo; a marca de
+    // escrita é um deles e fica de fora da máscara.
+    final texto = paragraph.text.toPlainText();
+    _fim = texto.length.toDouble();
+    _agora = _relogio();
+
+    if (!_semeado) {
+      _semeado = true;
+      if (!_enabled || texto.length > _semente) {
+        _assentar();
+        return;
+      }
+      _frente = 0;
+      _rastro
+        ..clear()
+        ..add((tempo: _agora, posicao: 0));
+    } else if (reset || !_enabled) {
+      _assentar();
+      return;
+    } else if (_frente > _fim) {
+      // Markdown parcial reescrito (`**ne` virou `ne`): a frente só encolhe
+      // até o texto novo, sem reapagar o que ficou antes dela.
+      _frente = _fim;
+      for (var i = 0; i < _rastro.length; i++) {
+        final a = _rastro[i];
+        if (a.posicao > _fim) _rastro[i] = (tempo: a.tempo, posicao: _fim);
+      }
+    } else if (_fim - _frente > _folgaMaxima) {
+      _frente = _fim - _folgaMaxima;
+      _marcar(_frente);
     }
-    _laidOutText = actual;
-    for (final batch in _batches) {
-      if (batch.end > actual.length) {
-        batch.boxes = const [];
-      } else {
-        batch.boxes = paragraph.getBoxesForSelection(
-          TextSelection(baseOffset: batch.start, extentOffset: batch.end),
-        );
-        if (batch.start > 0) {
-          final prefixBoxes = paragraph.getBoxesForSelection(
-            TextSelection(baseOffset: 0, extentOffset: batch.start),
-          );
-          final overlapsPrefix = batch.boxes.any((newBox) {
-            final newRect = newBox.toRect();
-            return prefixBoxes.any((prefixBox) {
-              final overlap = newRect.intersect(prefixBox.toRect());
-              return !overlap.isEmpty;
-            });
-          });
-          if (overlapsPrefix) {
-            _flush();
-            break;
-          }
-        }
+
+    if (_frente < _fim && _rastro.isEmpty) {
+      // Recomeço depois de uma pausa: o texto novo nasce a partir de agora.
+      _rastro.add((tempo: _agora, posicao: _frente));
+    }
+    if (_assentado) {
+      _assentar();
+      return;
+    }
+    _medir(paragraph, texto);
+    _sincronizar();
+    markNeedsPaint();
+  }
+
+  /// Caixas de cada grafema que ainda pode estar molhado.
+  void _medir(RenderParagraph paragraph, String texto) {
+    final desde = _rastro.isEmpty ? _frente : _rastro.first.posicao;
+    final glifos = <_Glifo>[];
+    var cursor = 0;
+    for (final grafema in texto.characters) {
+      final inicio = cursor;
+      cursor += grafema.length;
+      if (cursor <= desde || grafema == '￼') continue;
+      final caixas = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: inicio, extentOffset: cursor),
+        boxHeightStyle: ui.BoxHeightStyle.includeLineSpacingMiddle,
+      );
+      if (caixas.isEmpty) continue;
+      if (caixas.any((c) => c.direction == TextDirection.rtl)) {
+        // Texto da direita para a esquerda inverteria o degradê; aparece pronto.
+        _assentar();
+        return;
+      }
+      var caixa = caixas.first.toRect();
+      for (final c in caixas.skip(1)) {
+        caixa = caixa.expandToInclude(c.toRect());
+      }
+      glifos.add(_Glifo(inicio, cursor, caixa));
+    }
+    _glifos = glifos;
+  }
+
+  /// Opacidade da tinta na posição [p], de 0 (ainda não escrita) a 1 (seca).
+  double _tinta(double p) {
+    if (p > _frente) return 0;
+    if (_rastro.isEmpty || p < _rastro.first.posicao) return 1;
+    var i = 0;
+    while (i + 1 < _rastro.length && _rastro[i + 1].posicao < p) {
+      i++;
+    }
+    final a = _rastro[i];
+    var cruzou = a.tempo;
+    if (i + 1 < _rastro.length) {
+      final b = _rastro[i + 1];
+      final span = b.posicao - a.posicao;
+      if (span > 0) {
+        cruzou += (p - a.posicao) / span * (b.tempo - a.tempo);
       }
     }
-  }
-
-  // Selection boxes describe advance cells, not glyph outlines: tightly
-  // tracked or italic ink can extend into an adjacent cell even when the
-  // selection rectangles do not overlap. Keep that paragraph instantaneous
-  // rather than erasing a piece of already-visible ink with the suffix mask.
-  bool _hasOverhangingInk(InlineSpan span, [TextStyle? inherited]) {
-    final style = inherited?.merge(span.style) ?? span.style;
-    if ((style?.letterSpacing ?? 0) < 0 ||
-        style?.fontStyle == FontStyle.italic) {
-      return true;
-    }
-    return span is TextSpan &&
-        (span.children ?? const <InlineSpan>[]).any(
-          (child) => _hasOverhangingInk(child, style),
-        );
-  }
-
-  bool _graphemeBoundary(String value, int offset) {
-    if (offset <= 0 || offset >= value.length) return true;
-    // A combining or joined sequence is not a boundary when its grapheme
-    // crosses this UTF-16 offset.
-    var cursor = 0;
-    for (final cluster in value.characters) {
-      cursor += cluster.length;
-      if (cursor == offset) return true;
-      if (cursor > offset) return false;
-    }
-    return true;
+    final progresso = ((_agora - cruzou) / _secagem).clamp(0.0, 1.0);
+    return HermesMotion.curvaTinta.transform(progresso);
   }
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    if (_batches.isEmpty || child == null) {
+    final paragraph = child;
+    if (_glifos.isEmpty ||
+        paragraph == null ||
+        paragraph.needsCompositing ||
+        _assentado) {
       super.paint(context, offset);
       return;
     }
-    final canvas = context.canvas;
-    final bounds = paintBounds.shift(offset);
-    canvas.saveLayer(bounds, Paint());
-    super.paint(context, offset);
-    final elapsed = _elapsed;
-    final mask = Paint()
-      ..blendMode = ui.BlendMode.dstOut
-      ..color = const Color(0xff000000);
-    for (final batch in _batches) {
-      final progress =
-          ((elapsed - batch.born).inMicroseconds /
-                  HermesMotion.estado.inMicroseconds)
-              .clamp(0.0, 1.0);
-      final eased = HermesMotion.curvaTinta.transform(progress);
-      final opacity = (0.4 * (1 - eased)).clamp(0.0, 0.4);
-      mask.color = Color.fromARGB((opacity * 255).round(), 0, 0, 0);
-      for (final box in batch.boxes) {
-        canvas.drawRect(box.toRect().shift(offset), mask);
+
+    // Uma faixa por linha, com um único degradê: retângulos vizinhos com
+    // antisserrilhado deixariam vazar uma fresta de tinta entre glifos.
+    final faixas = <(Rect, List<double>, List<Color>)>[];
+    Rect? faixa;
+    var xs = <double>[];
+    var mascaras = <double>[];
+    void fechar() {
+      final r = faixa;
+      if (r == null || r.width < 0.5) return;
+      final stops = <double>[];
+      final ms = <double>[];
+      for (var i = 0; i < xs.length; i++) {
+        final t = math.max(
+          ((xs[i] - r.left) / r.width).clamp(0.0, 1.0),
+          stops.isEmpty ? 0.0 : stops.last,
+        );
+        final m = mascaras[i];
+        final n = ms.length;
+        // Platô da mesma máscara: basta esticar a última parada.
+        if (n >= 2 && ms[n - 1] == m && ms[n - 2] == m) {
+          stops[n - 1] = t;
+          continue;
+        }
+        stops.add(t);
+        ms.add(m);
       }
+      if (ms.length == 1) {
+        stops.add(1);
+        ms.add(ms.first);
+      }
+      faixas.add((r, stops, [for (final m in ms) Color.fromRGBO(0, 0, 0, m)]));
+    }
+
+    for (final g in _glifos) {
+      // Cada borda é lida do seu lado: a esquerda de um glifo novo ainda não
+      // foi cruzada, mesmo coincidindo com a direita do glifo seco anterior.
+      final mInicio = 1 - _tinta(g.inicio + 1e-3);
+      final mFim = 1 - _tinta(g.fim - 1e-3);
+      if (mInicio <= 0 && mFim <= 0) continue;
+      final atual = faixa;
+      if (atual == null || (g.caixa.top - atual.top).abs() > 0.5) {
+        fechar();
+        faixa = g.caixa;
+        // A faixa entra a partir de tinta plena, numa rampa curta: a borda
+        // vira úmida em vez de cortada, e o rabo itálico do glifo seco que
+        // invade esta célula não some.
+        xs = [g.caixa.left];
+        mascaras = [0];
+      } else {
+        faixa = atual.expandToInclude(g.caixa);
+      }
+      final rampa = math.min(g.caixa.height * 0.08, g.caixa.width * 0.3);
+      xs
+        ..add(g.caixa.left + rampa)
+        ..add(g.caixa.right);
+      mascaras
+        ..add(mInicio)
+        ..add(mFim);
+    }
+    fechar();
+
+    if (faixas.isEmpty) {
+      super.paint(context, offset);
+      return;
+    }
+
+    final canvas = context.canvas;
+    // Folga para o brilho da marca de escrita, que transborda a caixa.
+    canvas.saveLayer((offset & size).inflate(32), Paint());
+    super.paint(context, offset);
+    final borracha = Paint()..blendMode = ui.BlendMode.dstOut;
+    for (final (r, stops, cores) in faixas) {
+      final local = r.shift(offset);
+      borracha.shader = ui.Gradient.linear(
+        local.centerLeft,
+        local.centerRight,
+        cores,
+        stops,
+      );
+      canvas.drawRect(local, borracha);
     }
     canvas.restore();
   }
-
-  @override
-  Rect get paintBounds => child?.paintBounds ?? super.paintBounds;
 }
 
 /// Converte os nós inline do parser em spans, com os mesmos estilos que a folha

@@ -2,20 +2,23 @@
 
 ## Tinta durante streaming de Markdown
 
-- Conferir em aparelho que somente o parágrafo simples que está sendo escrito
-  assenta a tinta em aproximadamente 200 ms, sem atrasar a leitura; o prefixo
-  já visível permanece estável e o spinner continua nítido. Movimento reduzido,
-  navegação acessível ou `TickerMode` desligado devem mostrar a tinta de imediato.
-- Fallback conservador: listas, tabelas, blocos de código, callouts e demais
-  caudas estruturais continuam instantâneos; este comportamento só cobre o
-  caminho `_TailParagraph` de prosa simples. Parágrafos com itálico ou tracking
-  negativo também ficam instantâneos, para não mascarar tinta que ultrapassa
-  a caixa de seleção do glifo. Histórico e primeiro conteúdo já presente não
-  repetem a animação.
+- Conferir em aparelho que o parágrafo simples em escrita deixa um rastro de
+  tinta molhada atrás da marca: cada glifo nasce transparente e seca em ~340 ms
+  (`HermesMotion.revelar`, `curvaTinta`), varrido por uma frente contínua mesmo
+  quando os tokens chegam em rajadas. O rastro alonga com escrita rápida e
+  some quando o modelo pausa. Prefixo seco estável, spinner nítido. Movimento
+  reduzido, navegação acessível ou `TickerMode` desligado: tinta imediata.
+- Itálico, negrito e reescrita de markdown parcial (`**ne` → `ne`) seguem
+  animados sem reapagar o que já estava visível. Listas, tabelas, código e
+  callouts continuam instantâneos. Retomada com parágrafo já longo (>24
+  caracteres) e histórico chegam prontos.
+- Fim do turno: a marca sai na hora, a cauda termina de secar e só então vira
+  `MarkdownBody` (teto de ~1 s). Não deve haver estalo nos últimos glifos.
 - Enviar prosa longa com acentos/emoji, negrito e links; observar rajadas,
   quebra de linha e término/cancelamento. O texto completo deve chegar sem
-  fila artificial, e o prefixo já lido não deve piscar. Selecionar/copiar texto
-  e rolar para cima durante a resposta: a posição de leitura deve ser preservada.
+  fila artificial (a frente salta se ficar mais de 160 caracteres atrás), e o
+  prefixo já lido não deve piscar. Selecionar/copiar texto e rolar para cima
+  durante a resposta: a posição de leitura deve ser preservada.
 - Validar a fluidez e consumo no S23 com a APK desta branch; os rasters e testes
   de widget não medem o desempenho da GPU real do aparelho.
 

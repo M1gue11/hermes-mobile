@@ -3,11 +3,14 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_mobile/core/theme/app_theme.dart';
 import 'package:hermes_mobile/features/chat/widgets/hermes_markdown.dart';
 
 const _boundaryKey = ValueKey('ink-raster');
+const _frame = Duration(milliseconds: 16);
+const _whole = Rect.fromLTWH(0, 0, 420, 240);
 
 class _Raster {
   const _Raster(this.bytes, this.width, this.height);
@@ -33,16 +36,25 @@ Future<_Raster> _capture(WidgetTester tester) async {
   }))!;
 }
 
+/// Escuridão acumulada (texto preto sobre branco) dentro das regiões.
+int _ink(_Raster raster, List<Rect> regions) {
+  var ink = 0;
+  for (var y = 0; y < raster.height; y++) {
+    for (var x = 0; x < raster.width; x++) {
+      if (!regions.any((r) => r.contains(Offset(x + .5, y + .5)))) continue;
+      ink += 255 - raster.bytes[(y * raster.width + x) * 4];
+    }
+  }
+  return ink;
+}
+
 int _changed(_Raster a, _Raster b, List<Rect> regions) {
   var changed = 0;
   for (var y = 0; y < a.height; y++) {
     for (var x = 0; x < a.width; x++) {
       if (!regions.any((r) => r.contains(Offset(x + .5, y + .5)))) continue;
       final i = (y * a.width + x) * 4;
-      if (a.bytes[i] != b.bytes[i] ||
-          a.bytes[i + 1] != b.bytes[i + 1] ||
-          a.bytes[i + 2] != b.bytes[i + 2] ||
-          a.bytes[i + 3] != b.bytes[i + 3]) {
+      if (a.bytes[i] != b.bytes[i] || a.bytes[i + 3] != b.bytes[i + 3]) {
         changed++;
       }
     }
@@ -50,16 +62,14 @@ int _changed(_Raster a, _Raster b, List<Rect> regions) {
   return changed;
 }
 
-Future<void> _mount(
+Future<void Function(String)> _mount(
   WidgetTester tester, {
   required String text,
   double width = 420,
-  double? letterSpacing,
   FontStyle fontStyle = FontStyle.normal,
   bool reducedMotion = false,
   bool accessibleNavigation = false,
   bool tickerEnabled = true,
-  required ValueChanged<void Function(String)> exposeUpdate,
 }) async {
   late StateSetter update;
   await tester.pumpWidget(
@@ -93,7 +103,6 @@ Future<void> _mount(
                                 color: Colors.black,
                                 fontSize: 28,
                                 fontFamily: 'Ahem',
-                                letterSpacing: letterSpacing,
                                 fontStyle: fontStyle,
                               ),
                               text: text,
@@ -111,7 +120,7 @@ Future<void> _mount(
       ),
     ),
   );
-  exposeUpdate((value) => update(() => text = value));
+  return (value) => update(() => text = value);
 }
 
 RenderParagraph _paragraph(WidgetTester tester) => tester.allRenderObjects
@@ -130,275 +139,261 @@ List<Rect> _selection(WidgetTester tester, int start, int end) {
       .toList();
 }
 
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 60; i++) {
+    await tester.pump(_frame);
+  }
+}
+
 void main() {
-  testWidgets('raster keeps prefix fixed and settles each append batch', (
+  testWidgets('appended ink is born transparent and only ever darkens', (
     tester,
   ) async {
-    const prefix = 'STABLE';
-    const firstAppend = ' FIRST';
-    const secondAppend = ' SECOND';
-    late void Function(String) update;
-    await _mount(tester, text: prefix, exposeUpdate: (value) => update = value);
-    await tester.pump(const Duration(milliseconds: 300));
-    update('$prefix$firstAppend');
+    const prefix = 'DRY';
+    const append = ' WET INK';
+    final update = await _mount(tester, text: prefix);
+    await _settle(tester);
+    expect(tester.binding.transientCallbackCount, 0);
+    final before = await _capture(tester);
+
+    update('$prefix$append');
     await tester.pump();
-    final first = await _capture(tester);
     final prefixBoxes = _selection(tester, 0, prefix.length);
-    final firstBoxes = _selection(
+    final appendBoxes = _selection(
       tester,
       prefix.length,
-      prefix.length + firstAppend.length,
+      prefix.length + append.length,
     );
 
-    await tester.pump(const Duration(milliseconds: 80));
-    update('$prefix$firstAppend$secondAppend');
-    await tester.pump();
-    final burst = await _capture(tester);
-    final secondBoxes = _selection(
+    final frames = <_Raster>[await _capture(tester)];
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(_frame);
+      frames.add(await _capture(tester));
+    }
+    await _settle(tester);
+    final dry = await _capture(tester);
+    final full = _ink(dry, appendBoxes);
+
+    expect(_ink(frames.first, appendBoxes), lessThan(full * 0.1));
+    for (var i = 1; i < frames.length; i++) {
+      expect(
+        _ink(frames[i], appendBoxes),
+        greaterThanOrEqualTo(_ink(frames[i - 1], appendBoxes)),
+        reason: 'a tinta nunca recua (quadro $i)',
+      );
+    }
+    // A frente varre: num quadro intermediário o começo já secou mais que o fim.
+    final mid = frames[6];
+    final head = _selection(tester, prefix.length, prefix.length + 4);
+    final tail = _selection(
       tester,
-      prefix.length + firstAppend.length,
-      prefix.length + firstAppend.length + secondAppend.length,
+      prefix.length + append.length - 4,
+      prefix.length + append.length,
     );
-    await tester.pump(const Duration(milliseconds: 140));
-    final firstExpired = await _capture(tester);
-    await tester.pump(const Duration(milliseconds: 100));
-    final settled = await _capture(tester);
+    expect(_ink(mid, head), greaterThan(_ink(mid, tail)));
 
-    expect(_changed(first, settled, prefixBoxes), 0);
-    expect(_changed(first, burst, firstBoxes), greaterThan(0));
-    expect(_changed(burst, firstExpired, firstBoxes), greaterThan(0));
-    expect(_changed(burst, firstExpired, secondBoxes), greaterThan(0));
-    expect(_changed(firstExpired, settled, secondBoxes), greaterThan(0));
+    for (final frame in [...frames, dry]) {
+      expect(_changed(before, frame, prefixBoxes), 0);
+    }
     expect(tester.binding.transientCallbackCount, 0);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('replacement and grapheme extensions become immediate baseline', (
+  testWidgets('a fresh short paragraph dries in; a resumed one is immediate', (
     tester,
   ) async {
-    late void Function(String) update;
-    await _mount(
-      tester,
-      text: 'original',
-      exposeUpdate: (value) => update = value,
-    );
-    await tester.pump(const Duration(milliseconds: 300));
-    update('replacement');
-    await tester.pump();
-    final replacement = await _capture(tester);
-    await tester.pump(const Duration(milliseconds: 100));
+    await _mount(tester, text: 'NEW');
+    final fresh = await _capture(tester);
+    final freshBoxes = _selection(tester, 0, 3);
+    await _settle(tester);
     expect(
-      _changed(replacement, await _capture(tester), [
-        const Rect.fromLTWH(0, 0, 420, 240),
-      ]),
-      0,
+      _ink(fresh, freshBoxes),
+      lessThan(_ink(await _capture(tester), freshBoxes) * 0.1),
     );
+    await tester.pumpWidget(const SizedBox());
 
-    update('e');
-    await tester.pump();
-    update('e\u0301');
-    await tester.pump();
-    final combining = await _capture(tester);
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(
-      _changed(combining, await _capture(tester), [
-        const Rect.fromLTWH(0, 0, 420, 240),
-      ]),
-      0,
-    );
-
-    update('👩');
-    await tester.pump();
-    update('👩‍💻');
-    await tester.pump();
-    final joined = await _capture(tester);
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(
-      _changed(joined, await _capture(tester), [
-        const Rect.fromLTWH(0, 0, 420, 240),
-      ]),
-      0,
-    );
+    const resumed = 'A PARAGRAPH THAT WAS ALREADY THERE';
+    await _mount(tester, text: resumed);
+    final first = await _capture(tester);
+    expect(tester.binding.transientCallbackCount, 0);
+    await _settle(tester);
+    expect(_changed(first, await _capture(tester), [_whole]), 0);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('overlapping shaping boxes flush instead of masking old ink', (
+  testWidgets('a markdown rewrite mid-stroke never re-hides visible ink', (
     tester,
   ) async {
-    late void Function(String) update;
-    await _mount(
-      tester,
-      text: 'W',
-      letterSpacing: -20,
-      exposeUpdate: (value) => update = value,
-    );
-    await tester.pump(const Duration(milliseconds: 300));
-    update('WW');
+    final update = await _mount(tester, text: 'AB');
+    await _settle(tester);
+    update('AB **CD');
     await tester.pump();
-    final baseline = await _capture(tester);
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(
-      _changed(baseline, await _capture(tester), [
-        const Rect.fromLTWH(0, 0, 420, 240),
-      ]),
-      0,
-    );
+    await tester.pump(_frame * 4);
+    final before = await _capture(tester);
+    final kept = _selection(tester, 0, 2);
+    // `**CD` fecha e vira `CD`: o texto encolhe atrás da frente.
+    update('AB CD');
+    await tester.pump();
+    final after = await _capture(tester);
+    expect(_changed(before, after, kept), 0);
+    var last = _ink(after, _selection(tester, 3, 5));
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(_frame);
+      final now = _ink(await _capture(tester), _selection(tester, 3, 5));
+      expect(now, greaterThanOrEqualTo(last));
+      last = now;
+    }
+    await _settle(tester);
+    expect(tester.binding.transientCallbackCount, 0);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('reduced motion and TickerMode changes flush active ink', (
+  testWidgets('italic and combined graphemes animate without erasing ink', (
     tester,
   ) async {
-    late void Function(String) update;
-    await _mount(tester, text: 'base', exposeUpdate: (value) => update = value);
-    await tester.pump(const Duration(milliseconds: 300));
-    update('base plus');
+    final update = await _mount(
+      tester,
+      text: 'BASE',
+      fontStyle: FontStyle.italic,
+    );
+    await _settle(tester);
+    final before = await _capture(tester);
+    final prefix = _selection(tester, 0, 3);
+    update('BASE MORE');
     await tester.pump();
-    final active = await _capture(tester);
-    await _mount(
-      tester,
-      text: 'base plus',
-      reducedMotion: true,
-      exposeUpdate: (value) => update = value,
-    );
-    final reduced = await _capture(tester);
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(
-      _changed(reduced, await _capture(tester), [
-        const Rect.fromLTWH(0, 0, 420, 240),
-      ]),
-      0,
-    );
-    expect(active.bytes, isNot(equals(reduced.bytes)));
+    await tester.pump(_frame * 3);
+    expect(_changed(before, await _capture(tester), prefix), 0);
+    expect(tester.binding.transientCallbackCount, 1);
+    await _settle(tester);
 
-    await _mount(
-      tester,
-      text: 'base plus',
-      tickerEnabled: false,
-      exposeUpdate: (value) => update = value,
-    );
-    final paused = await _capture(tester);
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(
-      _changed(paused, await _capture(tester), [
-        const Rect.fromLTWH(0, 0, 420, 240),
-      ]),
-      0,
-    );
-
-    await _mount(
-      tester,
-      text: 'base plus resumed',
-      exposeUpdate: (value) => update = value,
-    );
-    update('base plus resumed now');
+    update('BASE MORE e');
     await tester.pump();
-    await _mount(
-      tester,
-      text: 'base plus resumed now',
-      tickerEnabled: false,
-      exposeUpdate: (value) => update = value,
-    );
-    final modeFlushed = await _capture(tester);
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(
-      _changed(modeFlushed, await _capture(tester), [
-        const Rect.fromLTWH(0, 0, 420, 240),
-      ]),
-      0,
-    );
+    update('BASE MORE é 👩‍💻');
+    await tester.pump();
+    await _settle(tester);
+    expect(tester.binding.transientCallbackCount, 0);
     await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(milliseconds: 300));
   });
 
-  testWidgets('italic ink and accessible navigation stay immediate', (
+  testWidgets('reduced motion, accessible navigation and muted tickers', (
     tester,
   ) async {
-    for (final italic in [true, false]) {
-      late void Function(String) update;
-      await _mount(
+    for (final mode in ['reduced', 'accessible', 'muted']) {
+      final update = await _mount(
         tester,
-        text: 'base',
-        fontStyle: italic ? FontStyle.italic : FontStyle.normal,
-        accessibleNavigation: !italic,
-        exposeUpdate: (value) => update = value,
+        text: 'BASE',
+        reducedMotion: mode == 'reduced',
+        accessibleNavigation: mode == 'accessible',
+        tickerEnabled: mode != 'muted',
       );
-      update('base with more ink');
+      update('BASE WITH MORE INK');
       await tester.pump();
       final first = await _capture(tester);
-      await tester.pump(const Duration(milliseconds: 100));
       expect(
-        _changed(first, await _capture(tester), [
-          const Rect.fromLTWH(0, 0, 420, 240),
-        ]),
-        0,
+        _ink(first, _selection(tester, 4, 18)),
+        greaterThan(0),
+        reason: mode,
       );
-      expect(tester.binding.transientCallbackCount, 0);
+      await tester.pump(_frame * 10);
+      expect(
+        _changed(first, await _capture(tester), [_whole]),
+        0,
+        reason: mode,
+      );
+      expect(tester.binding.transientCallbackCount, 0, reason: mode);
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  testWidgets('switching motion off mid-stroke shows the ink at once', (
+    tester,
+  ) async {
+    final update = await _mount(tester, text: 'BASE');
+    await _settle(tester);
+    update('BASE PLUS');
+    await tester.pump();
+    expect(tester.binding.transientCallbackCount, 1);
+    await _mount(tester, text: 'BASE PLUS', reducedMotion: true);
+    final reduced = await _capture(tester);
+    await tester.pump(_frame * 10);
+    expect(_changed(reduced, await _capture(tester), [_whole]), 0);
+    expect(tester.binding.transientCallbackCount, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a width change mid-stroke lands on dry ink', (tester) async {
+    const value = 'PREFIX WITH A LONG ENDING THAT WRAPS';
+    final update = await _mount(tester, text: 'PREFIX');
+    await _settle(tester);
+    update(value);
+    await tester.pump();
+    await _mount(tester, text: value, width: 220);
+    expect(_selection(tester, 0, value.length).length, greaterThan(1));
+    final afterResize = await _capture(tester);
+    await tester.pump(_frame * 10);
+    expect(_changed(afterResize, await _capture(tester), [_whole]), 0);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('disposing an active renderer leaves no ticker callbacks', (
     tester,
   ) async {
-    late void Function(String) update;
-    await _mount(
-      tester,
-      text: 'start',
-      exposeUpdate: (value) => update = value,
-    );
-    await tester.pump(const Duration(milliseconds: 300));
-    update('start active tail');
+    final update = await _mount(tester, text: 'START');
+    await _settle(tester);
+    update('START ACTIVE TAIL');
     await tester.pump();
     expect(tester.binding.transientCallbackCount, 1);
     await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(milliseconds: 300));
+    await _settle(tester);
     expect(tester.binding.transientCallbackCount, 0);
   });
 
-  testWidgets('wrap and width reset establish an immediate baseline', (
-    tester,
-  ) async {
-    late void Function(String) update;
-    const value =
-        'prefix with a long appended ending that wraps to another line';
-    await _mount(
-      tester,
-      text: 'prefix',
-      exposeUpdate: (value) => update = value,
-    );
-    await tester.pump(const Duration(milliseconds: 300));
-    update(value);
-    await tester.pump();
-    await _mount(
-      tester,
-      text: value,
-      width: 220,
-      exposeUpdate: (value) => update = value,
-    );
-    final boxes = _selection(tester, 0, value.length);
-    expect(boxes.length, greaterThan(1));
-    final afterResize = await _capture(tester);
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(
-      _changed(afterResize, await _capture(tester), [
-        const Rect.fromLTWH(0, 0, 420, 240),
-      ]),
-      0,
-    );
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('Markdown structural tails keep the instant fallback', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.build(),
-        home: const Scaffold(body: HermesMarkdown('- item', streaming: true)),
+  group('HermesMarkdown', () {
+    Widget app(String data, {required bool streaming}) => MaterialApp(
+      theme: AppTheme.build(),
+      home: Scaffold(
+        body: HermesMarkdown(
+          data,
+          key: const ValueKey('corpo'),
+          streaming: streaming,
+        ),
       ),
     );
-    expect(find.byType(StreamingInk), findsNothing);
-    await tester.pumpWidget(const SizedBox());
+
+    testWidgets('structural tails keep the instant fallback', (tester) async {
+      await tester.pumpWidget(app('- item', streaming: true));
+      expect(find.byType(StreamingInk), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the tail dries before handing over to MarkdownBody', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app('Uma frase', streaming: true));
+      await tester.pump(_frame);
+      await tester.pumpWidget(app('Uma frase que termina', streaming: true));
+      await tester.pump(_frame);
+      await tester.pumpWidget(app('Uma frase que termina', streaming: false));
+
+      expect(find.byKey(const ValueKey('streaming-brand')), findsNothing);
+      expect(find.byType(StreamingInk), findsOneWidget);
+      expect(find.byType(MarkdownBody), findsNothing);
+
+      await _settle(tester);
+      await tester.pump();
+      expect(find.byType(StreamingInk), findsNothing);
+      expect(find.byType(MarkdownBody), findsOneWidget);
+      expect(tester.binding.transientCallbackCount, 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a finished structural tail hands over at once', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app('Texto\n\n- item', streaming: true));
+      await tester.pumpWidget(app('Texto\n\n- item', streaming: false));
+      expect(find.byType(StreamingInk), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 }
