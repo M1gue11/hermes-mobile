@@ -1055,6 +1055,12 @@ void main() {
     expect(turn.liveSessionId, 'live-session');
     expect(turn.running, isTrue);
     expect(turn.initialHistory.single.content, 'Pergunta anterior');
+    expect(socket.paramsFor('session.resume'), {
+      'session_id': 'stored-session',
+      'source': 'mobile',
+      'close_on_disconnect': false,
+      'eager_build': true,
+    });
 
     await turn.submit('Nova pergunta');
     await turn.respondToApproval(ApprovalChoice.once);
@@ -1064,6 +1070,7 @@ void main() {
       'session_id': 'live-session',
       'text': 'Nova pergunta',
     });
+    expect(socket.paramsFor('prompt.submit'), isNot(contains('input_id')));
     expect(socket.paramsFor('approval.respond')['session_id'], 'live-session');
 
     final eventsFuture = turn.events.take(7).toList();
@@ -1849,7 +1856,9 @@ void main() {
       ),
       dio: Dio()..httpClientAdapter = adapter,
       socketConnector: (uri, {required headers}) async {
-        final socket = _FakeGatewaySocket();
+        final socket = _FakeGatewaySocket(
+          readyPayload: const {'session_authority': true},
+        );
         sockets.add(socket);
         return socket;
       },
@@ -1874,14 +1883,8 @@ void main() {
       'session.history',
       'prompt.submit',
     ]);
-    // A retomada do anexo é a mesma do turno: `eager_build` impede que o build
-    // disparado pelo attach fique sem transporte ao fechar o socket.
     expect(sockets.single.paramsFor('session.resume'), {
       'session_id': 'stored-session',
-      'source': 'mobile',
-      'close_on_disconnect': false,
-      'eager_build': true,
-      'omit_messages': true,
     });
     expect(
       adapter.requests
@@ -1891,6 +1894,80 @@ void main() {
     );
 
     await turn.close();
+  });
+
+  test(
+    'authority envia input_id novo em cada submit explícito igual',
+    () async {
+      final socket = _FakeGatewaySocket(
+        readyPayload: const {'session_authority': true},
+      );
+      final repository = DashboardGatewayRepository(
+        store: _MemoryDashboardSessionStore(
+          session: (
+            baseUrl: 'https://dashboard.example:8443',
+            cookies: {'session': 'opaque'},
+          ),
+        ),
+        dio: Dio()..httpClientAdapter = _DashboardAdapter(),
+        socketConnector: (uri, {required headers}) async => socket,
+      );
+      final turn = await repository.openLiveTurn(
+        storedSessionId: 'stored-session',
+      );
+      await turn.submit('mesmo texto');
+      await turn.submit('mesmo texto');
+      final submissions = socket.requests
+          .where((request) => request['method'] == 'prompt.submit')
+          .toList();
+      expect(submissions.first['params'], {
+        'session_id': 'live-session',
+        'text': 'mesmo texto',
+        'input_id': isA<String>(),
+      });
+      final ids = submissions
+          .map((request) => (request['params'] as Map)['input_id'])
+          .toList();
+      expect(ids, everyElement(isA<String>()));
+      expect(ids.toSet(), hasLength(2));
+      await turn.close();
+    },
+  );
+
+  test('reabrir a conversa após submit não retransmite o prompt', () async {
+    final sockets = <_FakeGatewaySocket>[];
+    final repository = DashboardGatewayRepository(
+      store: _MemoryDashboardSessionStore(
+        session: (
+          baseUrl: 'https://dashboard.example:8443',
+          cookies: {'session': 'opaque'},
+        ),
+      ),
+      dio: Dio()..httpClientAdapter = _DashboardAdapter(),
+      socketConnector: (uri, {required headers}) async {
+        final socket = _FakeGatewaySocket(
+          readyPayload: const {'session_authority': true},
+        );
+        sockets.add(socket);
+        return socket;
+      },
+    );
+    final first = await repository.openLiveTurn(
+      storedSessionId: 'stored-session',
+    );
+    await first.submit('uma mensagem');
+    await first.close();
+    final reconnected = await repository.openLiveTurn(
+      storedSessionId: 'stored-session',
+      recover: true,
+    );
+    expect(
+      sockets
+          .expand((socket) => socket.methods)
+          .where((method) => method == 'prompt.submit'),
+      hasLength(1),
+    );
+    await reconnected.close();
   });
 
   test('vários anexos compartilham a mesma conexão preparada', () async {
@@ -2750,6 +2827,7 @@ final class _FakeGatewaySocket implements GatewaySocket {
 
   final String firstEvent;
   final Map<String, dynamic>? readyPayload;
+  bool get sessionAuthority => readyPayload?['session_authority'] == true;
   final Map<String, dynamic>? replayResult;
   final void Function(String method, _FakeGatewaySocket socket)? onCall;
   final Map<String, dynamic>? Function(String method)? resultFor;

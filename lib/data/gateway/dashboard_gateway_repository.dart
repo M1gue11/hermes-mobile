@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -243,6 +244,20 @@ class DashboardGatewayRepository implements GatewayRepository {
     });
   }
 
+  Future<Map<String, dynamic>> _resumeSession(
+    _GatewaySocketClient client,
+    String sessionId, {
+    required Map<String, dynamic> legacyParams,
+  }) => client.call('session.resume', {
+    'session_id': sessionId,
+    if (!client.sessionAuthority) ...legacyParams,
+  });
+
+  static String _newInputId() {
+    final bytes = List<int>.generate(16, (_) => Random.secure().nextInt(256));
+    return bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  }
+
   /// Retoma a conversa uma única vez e mantém o socket aberto para o envio.
   ///
   /// O gateway usa o socket que retomou a sessão como transporte dela. Fechar
@@ -261,13 +276,16 @@ class DashboardGatewayRepository implements GatewayRepository {
 
     final client = await _openSocketClient();
     try {
-      final resumed = await client.call('session.resume', {
-        'session_id': storedSessionId,
-        'source': 'mobile',
-        'close_on_disconnect': false,
-        'eager_build': true,
-        'omit_messages': true,
-      });
+      final resumed = await _resumeSession(
+        client,
+        storedSessionId,
+        legacyParams: {
+          'source': 'mobile',
+          'close_on_disconnect': false,
+          'eager_build': true,
+          'omit_messages': true,
+        },
+      );
       final liveSessionId = resumed['session_id']?.toString().trim() ?? '';
       if (liveSessionId.isEmpty) {
         throw const GatewayOperationException(
@@ -981,12 +999,15 @@ class DashboardGatewayRepository implements GatewayRepository {
 
     final client = await _openSocketClient();
     try {
-      final resumed = await client.call('session.resume', {
-        'session_id': stored,
-        'source': 'mobile',
-        'close_on_disconnect': false,
-        'eager_build': true,
-      });
+      final resumed = await _resumeSession(
+        client,
+        stored,
+        legacyParams: {
+          'source': 'mobile',
+          'close_on_disconnect': false,
+          'eager_build': true,
+        },
+      );
       final liveSessionId = resumed['session_id']?.toString().trim() ?? '';
       if (liveSessionId.isEmpty) {
         throw const GatewayOperationException(
@@ -1033,7 +1054,7 @@ class DashboardGatewayRepository implements GatewayRepository {
         method: 'gateway.ready',
         ok: true,
         detail: client.sessionAuthority
-            ? 'socket aberto; session authority (modo não validado no Mobile)'
+            ? 'socket aberto; session authority ativa'
             : 'socket aberto e handshake concluído',
       ),
     );
@@ -1069,12 +1090,32 @@ class DashboardGatewayRepository implements GatewayRepository {
         // Sem `session.history` aqui: ele só aceita o id vivo e daria 4001
         // para o durável, um falso negativo no diagnóstico.
         // Por último, e igual ao envio real, porque é o que estamos caçando.
-        await run('session.resume', {
-          'session_id': stored,
-          'source': 'mobile',
-          'close_on_disconnect': false,
-          'eager_build': true,
-        });
+        try {
+          await _resumeSession(
+            client,
+            stored,
+            legacyParams: {
+              'source': 'mobile',
+              'close_on_disconnect': false,
+              'eager_build': true,
+            },
+          );
+          steps.add(
+            const GatewayProbeStep(
+              method: 'session.resume',
+              ok: true,
+              detail: 'resposta recebida',
+            ),
+          );
+        } catch (error) {
+          steps.add(
+            GatewayProbeStep(
+              method: 'session.resume',
+              ok: false,
+              detail: _probeFailure(error),
+            ),
+          );
+        }
       }
     } finally {
       await client.close();
@@ -1121,12 +1162,15 @@ class DashboardGatewayRepository implements GatewayRepository {
       // Read state again after abandoning that window, never attach its tail
       // to an older snapshot. This also refreshes retained errors/open cards.
       client.prepareSnapshotRecovery();
-      final fresh = await client.call('session.resume', {
-        'session_id': storedSessionId,
-        'source': 'mobile',
-        'close_on_disconnect': false,
-        'eager_build': true,
-      });
+      final fresh = await _resumeSession(
+        client,
+        storedSessionId,
+        legacyParams: {
+          'source': 'mobile',
+          'close_on_disconnect': false,
+          'eager_build': true,
+        },
+      );
       final id = fresh['session_id'];
       if (id is String && id.isNotEmpty) {
         recoveredLiveId = id;
@@ -1607,6 +1651,8 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
       final result = await _client.call('prompt.submit', {
         'session_id': liveSessionId,
         'text': trimmed,
+        if (_client.sessionAuthority)
+          'input_id': DashboardGatewayRepository._newInputId(),
       });
       return GatewayPromptReceipt(
         status: result['status'] is String
