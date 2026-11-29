@@ -7,6 +7,7 @@ import 'package:hermes_mobile/core/theme/app_theme.dart';
 import 'package:hermes_mobile/data/gateway_repository_provider.dart';
 import 'package:hermes_mobile/data/hermes_repository_provider.dart';
 import 'package:hermes_mobile/domain/models/composer_attachment.dart';
+import 'package:hermes_mobile/domain/models/conversation.dart';
 import 'package:hermes_mobile/domain/models/session_message.dart';
 import 'package:hermes_mobile/domain/repositories/attachment_source.dart';
 import 'package:hermes_mobile/domain/models/platform_pairing.dart';
@@ -182,6 +183,12 @@ final class _WidgetAttachmentSource implements AttachmentSource {
 
 final class _WidgetGatewayRepository implements GatewayRepository {
   final List<String> attachedSessionIds = [];
+
+  @override
+  Future<Conversation?> createAuthorityConversation({
+    String? model,
+    String? provider,
+  }) async => null;
 
   @override
   Future<void> authenticate({

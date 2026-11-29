@@ -319,6 +319,39 @@ void main() {
     );
   });
 
+  for (final withInstructions in [false, true]) {
+    test(
+      'criação na Webapp com instruções explícitas ($withInstructions)',
+      () async {
+        final gateway = FakeGatewayRepository(
+          authorityConversation: const Conversation(
+            id: 'local-webapp',
+            model: 'modelo-webapp',
+            provider: 'custom',
+          ),
+        );
+        final api = FakeHermesRepository();
+        final container = makeContainer(api, null, gateway);
+        addTearDown(container.dispose);
+        final controller = container.read(chatControllerProvider.notifier);
+        if (withInstructions) controller.setInstructions('Seja objetivo.');
+
+        await controller.newChat();
+
+        final state = container.read(chatControllerProvider);
+        if (withInstructions) {
+          expect(state.sessionId, isNot('local-webapp'));
+          expect(api.criacoes, hasLength(1));
+        } else {
+          expect(state.sessionId, 'local-webapp');
+          expect(state.modelId, 'modelo-webapp');
+          expect(state.modelProvider, 'custom');
+          expect(api.criacoes, isEmpty);
+        }
+      },
+    );
+  }
+
   test('sessão do Dashboard migra o live chat sem criar run', () async {
     final active = MemoryActiveRunStore();
     final turn = FakeGatewayLiveTurn(

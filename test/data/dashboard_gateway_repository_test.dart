@@ -375,10 +375,107 @@ void main() {
     expect(events.whereType<RunTextDelta>().map((e) => e.text), ['gap', 'new']);
     expect(events.whereType<RunToolProgress>().single.tool.id, 't1');
     expect(turn.cursor?.seq, 13);
-    expect(socket.paramsFor('session.events.since')['last_seen'], 10);
+    expect(socket.paramsFor('session.events.since'), {
+      'session_id': 'live-session',
+      'last_seen': 10,
+    });
     expect(socket.methods, isNot(contains('prompt.submit')));
     await subscription.cancel();
     await turn.close();
+  });
+  for (final authority in [false, true]) {
+    test('criação pelo socket exige session authority ($authority)', () async {
+      final socket = _FakeGatewaySocket(
+        readyPayload: {'session_authority': authority},
+        resultFor: (method) => method == 'session.create'
+            ? {
+                'session_id': 'live-session',
+                'stored_session_id': 'stored-session',
+                'info': {'model': 'effective-model', 'provider': 'custom'},
+              }
+            : null,
+      );
+      final created = await _replayRepository(
+        socket,
+      ).createAuthorityConversation(model: 'picked-model', provider: 'custom');
+
+      if (authority) {
+        expect(created?.id, 'stored-session');
+        expect(created?.model, 'effective-model');
+        expect(created?.provider, 'custom');
+        expect(socket.paramsFor('session.create'), {
+          'request_id': matches(RegExp(r'^[0-9a-f]{32}$')),
+          'source': 'gui',
+          'model': 'picked-model',
+          'provider': 'custom',
+        });
+      } else {
+        expect(created, isNull);
+        expect(socket.methods, isNot(contains('session.create')));
+      }
+      expect(socket.closed, isTrue);
+    });
+  }
+
+  test('Webapp recupera eventos desde o cursor da conversa', () async {
+    final socket = _FakeGatewaySocket(
+      readyPayload: const {
+        'session_authority': true,
+        'replay_epoch': 'process-epoch',
+      },
+      resultFor: (method) => method == 'session.resume'
+          ? {
+              'session_id': 'live-session',
+              'replay_epoch': 'session-epoch',
+              'last_sequence': 11,
+              'running': true,
+            }
+          : null,
+      replayResult: const {
+        'epoch': 'session-epoch',
+        'replay_epoch': 'session-epoch',
+        'latest_seq': 11,
+        'truncated': false,
+        'snapshot_required': false,
+        'events': [
+          {
+            'session_id': 'live-session',
+            'replay_epoch': 'session-epoch',
+            'seq': 11,
+            'type': 'message.delta',
+            'payload': {'text': 'continuação'},
+          },
+        ],
+      },
+    );
+    final turn = await _replayRepository(socket).openLiveTurn(
+      storedSessionId: 'stored-session',
+      recover: true,
+      after: const GatewayReplayCursor(
+        sessionId: 'live-session',
+        epoch: 'session-epoch',
+        seq: 10,
+      ),
+    );
+    addTearDown(turn.close);
+
+    expect(socket.paramsFor('session.events.since'), {
+      'session_id': 'live-session',
+      'replay_epoch': 'session-epoch',
+      'last_sequence': 10,
+    });
+    expect(
+      socket.methods.where((method) => method == 'session.resume'),
+      hasLength(1),
+    );
+    expect(socket.methods, isNot(contains('prompt.submit')));
+    expect(turn.recoveryMode, GatewayRecoveryMode.gap);
+    final delta = await turn.events.firstWhere(
+      (event) => event is RunTextDelta,
+    );
+    expect((delta as RunTextDelta).text, 'continuação');
+    expect(turn.cursor?.epoch, 'session-epoch');
+    expect(turn.cursor?.seq, 11);
   });
   test(
     'resume aceita transcript projetado com text, row_id e tools compactas',

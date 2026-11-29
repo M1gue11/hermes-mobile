@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_mobile/data/gateway_repository_provider.dart';
 import 'package:hermes_mobile/domain/models/composer_attachment.dart';
+import 'package:hermes_mobile/domain/models/conversation.dart';
 import 'package:hermes_mobile/domain/models/session_message.dart';
 import 'package:hermes_mobile/domain/repositories/attachment_source.dart';
 import 'package:hermes_mobile/domain/models/hermes_skill.dart';
@@ -210,6 +211,12 @@ final class _FakeGatewayRepository implements GatewayRepository {
   final bool requireAuthentication;
   final List<String> attachedSessionIds = [];
   final List<String> transcribedNames = [];
+
+  @override
+  Future<Conversation?> createAuthorityConversation({
+    String? model,
+    String? provider,
+  }) async => null;
 
   @override
   Future<void> authenticate({

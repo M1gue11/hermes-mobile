@@ -6,6 +6,12 @@ Após validação, registrar o resultado na mudança correspondente, atualizar
 
 ## [ ] Gateway Webapp — Legacy e Webapp isolada
 
+No emulador Android, a Webapp v0.23.5 isolada passou pareamento, criação pelo
+gateway, envio com `.txt`, resposta com execução de ferramenta e retorno do
+segundo plano após o socket fechar durante o turno. O histórico persistiu cada
+prompt uma vez. O modo legado passou a validação do adaptador contra o
+`hermes serve` v0.23.5. O roteiro em aparelho físico segue pendente.
+
 - Pareie cada modo e abra uma conversa retomada; confira mensagens anteriores.
 - Envie uma mensagem uma vez e confira o recibo enfileirado e a resposta.
 - Durante uma resposta, confira uma ferramenta ao vivo e sua saída.

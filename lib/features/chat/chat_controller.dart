@@ -211,11 +211,22 @@ class ChatController extends _$ChatController {
     if (cancelling != null) unawaited(cancelling);
     _finishFlagsOnly();
     final modelLock = await _resolvedModelLock();
+    // Instruções por turno são exclusivas da Runs API.
+    final gateway = state.instructions.trim().isEmpty
+        ? await _pairedGateway()
+        : null;
     if (epoch != _epoch) return;
-    final conversation = await _repo.createConversation(
+    final authorityConversation = await gateway?.createAuthorityConversation(
       model: modelLock?.model,
       provider: modelLock?.provider,
     );
+    if (epoch != _epoch) return;
+    final conversation =
+        authorityConversation ??
+        await _repo.createConversation(
+          model: modelLock?.model,
+          provider: modelLock?.provider,
+        );
     if (epoch != _epoch) return;
     final returned = ModelLock(
       model: conversation.model ?? '',
