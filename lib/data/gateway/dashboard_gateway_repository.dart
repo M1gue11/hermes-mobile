@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -147,6 +148,50 @@ class DashboardGatewayRepository implements GatewayRepository {
       await store.read() != null || await store.readCredentials() != null;
 
   @override
+  Future<Conversation?> createAuthorityConversation({
+    String? model,
+    String? provider,
+  }) async {
+    final _GatewaySocketClient client;
+    try {
+      client = await _openSocketClient();
+    } on GatewayAuthenticationRequired {
+      return null;
+    } on GatewayOperationException {
+      return null;
+    } on SocketException {
+      return null;
+    }
+
+    try {
+      if (!client.sessionAuthority) return null;
+      final result = await client.call('session.create', {
+        'request_id': _newRequestId(),
+        'source': 'gui',
+        'model': ?model,
+        'provider': ?provider,
+      });
+      final id = _optionalText(result['stored_session_id']);
+      if (id == null) {
+        throw const GatewayOperationException(
+          'O gateway não devolveu o identificador da conversa criada.',
+          method: 'session.create',
+        );
+      }
+      final info = result['info'];
+      return Conversation(
+        id: id,
+        model: info is Map ? _optionalText(info['model']) ?? model : model,
+        provider: info is Map
+            ? _optionalText(info['provider']) ?? provider
+            : provider,
+      );
+    } finally {
+      await client.close();
+    }
+  }
+
+  @override
   Future<void> authenticate({
     required String baseUrl,
     required String username,
@@ -287,6 +332,21 @@ class DashboardGatewayRepository implements GatewayRepository {
     });
   }
 
+  Future<Map<String, dynamic>> _resumeSession(
+    _GatewaySocketClient client,
+    String sessionId, {
+    required Map<String, dynamic> legacyParams,
+  }) => client.call('session.resume', {
+    'session_id': sessionId,
+    if (!client.sessionAuthority) ...legacyParams,
+  });
+
+  static String _newRequestId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    return bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  }
+
   /// Retoma a conversa uma única vez e mantém o socket aberto para o envio.
   ///
   /// O gateway usa o socket que retomou a sessão como transporte dela. Fechar
@@ -305,13 +365,16 @@ class DashboardGatewayRepository implements GatewayRepository {
 
     final client = await _openSocketClient();
     try {
-      final resumed = await client.call('session.resume', {
-        'session_id': storedSessionId,
-        'source': 'mobile',
-        'close_on_disconnect': false,
-        'eager_build': true,
-        'omit_messages': true,
-      });
+      final resumed = await _resumeSession(
+        client,
+        storedSessionId,
+        legacyParams: {
+          'source': 'mobile',
+          'close_on_disconnect': false,
+          'eager_build': true,
+          'omit_messages': true,
+        },
+      );
       final liveSessionId = resumed['session_id']?.toString().trim() ?? '';
       if (liveSessionId.isEmpty) {
         throw const GatewayOperationException(
@@ -319,7 +382,7 @@ class DashboardGatewayRepository implements GatewayRepository {
           method: 'session.resume',
         );
       }
-      client.bindSessionId(liveSessionId);
+      client.bindSessionId(liveSessionId, replayEpoch: resumed['replay_epoch']);
       final staged = _StagedGatewaySession(
         client: client,
         storedSessionId: storedSessionId,
@@ -371,6 +434,7 @@ class DashboardGatewayRepository implements GatewayRepository {
 
   static bool _isRetryableGatewayFailure(Object error) => switch (error) {
     GatewayCredentialsRejected() => false,
+    GatewayOperationException(code: 4001, detail: 'session_read_only') => false,
     // Sem código: o canal caiu antes de o gateway responder — típico de uma
     // conexão preparada que morreu enquanto a pessoa terminava de escrever.
     GatewayOperationException(:final code) =>
@@ -1212,12 +1276,15 @@ class DashboardGatewayRepository implements GatewayRepository {
 
     final client = await _openSocketClient();
     try {
-      final resumed = await client.call('session.resume', {
-        'session_id': stored,
-        'source': 'mobile',
-        'close_on_disconnect': false,
-        'eager_build': true,
-      });
+      final resumed = await _resumeSession(
+        client,
+        stored,
+        legacyParams: {
+          'source': 'mobile',
+          'close_on_disconnect': false,
+          'eager_build': true,
+        },
+      );
       final liveSessionId = resumed['session_id']?.toString().trim() ?? '';
       if (liveSessionId.isEmpty) {
         throw const GatewayOperationException(
@@ -1225,7 +1292,7 @@ class DashboardGatewayRepository implements GatewayRepository {
           method: 'session.resume',
         );
       }
-      client.bindSessionId(liveSessionId);
+      client.bindSessionId(liveSessionId, replayEpoch: resumed['replay_epoch']);
       return await _liveTurnFrom(
         client: client,
         storedSessionId: stored,
@@ -1264,7 +1331,7 @@ class DashboardGatewayRepository implements GatewayRepository {
         method: 'gateway.ready',
         ok: true,
         detail: client.sessionAuthority
-            ? 'socket aberto; session authority (modo não validado no Mobile)'
+            ? 'socket aberto; session authority ativa'
             : 'socket aberto e handshake concluído',
       ),
     );
@@ -1300,12 +1367,32 @@ class DashboardGatewayRepository implements GatewayRepository {
         // Sem `session.history` aqui: ele só aceita o id vivo e daria 4001
         // para o durável, um falso negativo no diagnóstico.
         // Por último, e igual ao envio real, porque é o que estamos caçando.
-        await run('session.resume', {
-          'session_id': stored,
-          'source': 'mobile',
-          'close_on_disconnect': false,
-          'eager_build': true,
-        });
+        try {
+          await _resumeSession(
+            client,
+            stored,
+            legacyParams: {
+              'source': 'mobile',
+              'close_on_disconnect': false,
+              'eager_build': true,
+            },
+          );
+          steps.add(
+            const GatewayProbeStep(
+              method: 'session.resume',
+              ok: true,
+              detail: 'resposta recebida',
+            ),
+          );
+        } catch (error) {
+          steps.add(
+            GatewayProbeStep(
+              method: 'session.resume',
+              ok: false,
+              detail: _probeFailure(error),
+            ),
+          );
+        }
       }
     } finally {
       await client.close();
@@ -1352,16 +1439,19 @@ class DashboardGatewayRepository implements GatewayRepository {
       // Read state again after abandoning that window, never attach its tail
       // to an older snapshot. This also refreshes retained errors/open cards.
       client.prepareSnapshotRecovery();
-      final fresh = await client.call('session.resume', {
-        'session_id': storedSessionId,
-        'source': 'mobile',
-        'close_on_disconnect': false,
-        'eager_build': true,
-      });
+      final fresh = await _resumeSession(
+        client,
+        storedSessionId,
+        legacyParams: {
+          'source': 'mobile',
+          'close_on_disconnect': false,
+          'eager_build': true,
+        },
+      );
       final id = fresh['session_id'];
       if (id is String && id.isNotEmpty) {
         recoveredLiveId = id;
-        client.bindSessionId(id);
+        client.bindSessionId(id, replayEpoch: fresh['replay_epoch']);
       }
       initialHistory = _historyFrom(fresh);
       recoveredRunning = _sessionIsRunning(fresh);
@@ -1831,6 +1921,8 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
       final result = await _client.call('prompt.submit', {
         'session_id': liveSessionId,
         'text': trimmed,
+        if (_client.sessionAuthority)
+          'input_id': DashboardGatewayRepository._newRequestId(),
       });
       return GatewayPromptReceipt(
         status: result['status'] is String
@@ -2239,7 +2331,6 @@ final class _GatewaySocketClient {
 
   /// `gateway.ready.session_authority`: o Dashboard é servido pelo listener do
   /// próprio gateway, que atende `session.*` e `prompt.*` com regras próprias.
-  /// Medido no 0.22.5; o Mobile ainda não foi validado nesse modo.
   bool sessionAuthority = false;
   int _lastSeenSeq = 0;
   bool _declinesNotShown = false;
@@ -2279,7 +2370,11 @@ final class _GatewaySocketClient {
     try {
       final result = await call('session.events.since', {
         'session_id': sid,
-        'last_seen': lastSeen,
+        if (sessionAuthority) ...{
+          'last_sequence': lastSeen,
+          'replay_epoch': epoch,
+        } else
+          'last_seen': lastSeen,
       }, timeout: const Duration(seconds: 8));
       if (result['epoch'] is String && result['epoch'] != epoch) {
         _replayEpoch = result['epoch'] as String;
@@ -2288,7 +2383,9 @@ final class _GatewaySocketClient {
         return GatewayRecoveryMode.snapshot;
       }
       final raw = result['events'];
-      if (result['truncated'] == true || raw is! List) {
+      if (result['truncated'] == true ||
+          result['snapshot_required'] == true ||
+          raw is! List) {
         // Skip a known hole. Its tail cannot reconstruct a missing prefix.
         final head = result['latest_seq'];
         if (head is int) _lastSeenSeq = head;
@@ -2358,9 +2455,14 @@ final class _GatewaySocketClient {
     _queuedEvents.clear();
   }
 
-  void bindSessionId(String sessionId) {
+  void bindSessionId(String sessionId, {required Object? replayEpoch}) {
     if (_sessionId != null && _sessionId != sessionId.trim()) {
       _lastSeenSeq = 0;
+    }
+    if (sessionAuthority && replayEpoch is String && replayEpoch.isNotEmpty) {
+      // Na Webapp, a época da conversa vem do resume. A do handshake é global.
+      if (_replayEpoch != replayEpoch) _lastSeenSeq = 0;
+      _replayEpoch = replayEpoch;
     }
     _sessionId = sessionId.trim();
     final pending = List<GatewayServerRequestFrame>.from(
@@ -2508,10 +2610,10 @@ final class _GatewaySocketClient {
           seq: frame.seq,
         );
         if (type == 'gateway.ready') {
-          if (payload['replay_epoch'] is String) {
+          sessionAuthority = payload['session_authority'] == true;
+          if (!sessionAuthority && payload['replay_epoch'] is String) {
             _replayEpoch = payload['replay_epoch'] as String;
           }
-          sessionAuthority = payload['session_authority'] == true;
           if (!_ready.isCompleted) _ready.complete();
           if (payload['heartbeat'] == true) _startHeartbeat();
           if (!_capabilitiesAdvertised) {

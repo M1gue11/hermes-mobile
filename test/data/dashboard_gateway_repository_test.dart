@@ -418,10 +418,107 @@ void main() {
     expect(events.whereType<RunTextDelta>().map((e) => e.text), ['gap', 'new']);
     expect(events.whereType<RunToolProgress>().single.tool.id, 't1');
     expect(turn.cursor?.seq, 13);
-    expect(socket.paramsFor('session.events.since')['last_seen'], 10);
+    expect(socket.paramsFor('session.events.since'), {
+      'session_id': 'live-session',
+      'last_seen': 10,
+    });
     expect(socket.methods, isNot(contains('prompt.submit')));
     await subscription.cancel();
     await turn.close();
+  });
+  for (final authority in [false, true]) {
+    test('criação pelo socket exige session authority ($authority)', () async {
+      final socket = _FakeGatewaySocket(
+        readyPayload: {'session_authority': authority},
+        resultFor: (method) => method == 'session.create'
+            ? {
+                'session_id': 'live-session',
+                'stored_session_id': 'stored-session',
+                'info': {'model': 'effective-model', 'provider': 'custom'},
+              }
+            : null,
+      );
+      final created = await _replayRepository(
+        socket,
+      ).createAuthorityConversation(model: 'picked-model', provider: 'custom');
+
+      if (authority) {
+        expect(created?.id, 'stored-session');
+        expect(created?.model, 'effective-model');
+        expect(created?.provider, 'custom');
+        expect(socket.paramsFor('session.create'), {
+          'request_id': matches(RegExp(r'^[0-9a-f]{32}$')),
+          'source': 'gui',
+          'model': 'picked-model',
+          'provider': 'custom',
+        });
+      } else {
+        expect(created, isNull);
+        expect(socket.methods, isNot(contains('session.create')));
+      }
+      expect(socket.closed, isTrue);
+    });
+  }
+
+  test('Webapp recupera eventos desde o cursor da conversa', () async {
+    final socket = _FakeGatewaySocket(
+      readyPayload: const {
+        'session_authority': true,
+        'replay_epoch': 'process-epoch',
+      },
+      resultFor: (method) => method == 'session.resume'
+          ? {
+              'session_id': 'live-session',
+              'replay_epoch': 'session-epoch',
+              'last_sequence': 11,
+              'running': true,
+            }
+          : null,
+      replayResult: const {
+        'epoch': 'session-epoch',
+        'replay_epoch': 'session-epoch',
+        'latest_seq': 11,
+        'truncated': false,
+        'snapshot_required': false,
+        'events': [
+          {
+            'session_id': 'live-session',
+            'replay_epoch': 'session-epoch',
+            'seq': 11,
+            'type': 'message.delta',
+            'payload': {'text': 'continuação'},
+          },
+        ],
+      },
+    );
+    final turn = await _replayRepository(socket).openLiveTurn(
+      storedSessionId: 'stored-session',
+      recover: true,
+      after: const GatewayReplayCursor(
+        sessionId: 'live-session',
+        epoch: 'session-epoch',
+        seq: 10,
+      ),
+    );
+    addTearDown(turn.close);
+
+    expect(socket.paramsFor('session.events.since'), {
+      'session_id': 'live-session',
+      'replay_epoch': 'session-epoch',
+      'last_sequence': 10,
+    });
+    expect(
+      socket.methods.where((method) => method == 'session.resume'),
+      hasLength(1),
+    );
+    expect(socket.methods, isNot(contains('prompt.submit')));
+    expect(turn.recoveryMode, GatewayRecoveryMode.gap);
+    final delta = await turn.events.firstWhere(
+      (event) => event is RunTextDelta,
+    );
+    expect((delta as RunTextDelta).text, 'continuação');
+    expect(turn.cursor?.epoch, 'session-epoch');
+    expect(turn.cursor?.seq, 11);
   });
   test(
     'resume aceita transcript projetado com text, row_id e tools compactas',
@@ -1091,6 +1188,12 @@ void main() {
     expect(turn.liveSessionId, 'live-session');
     expect(turn.running, isTrue);
     expect(turn.initialHistory.single.content, 'Pergunta anterior');
+    expect(socket.paramsFor('session.resume'), {
+      'session_id': 'stored-session',
+      'source': 'mobile',
+      'close_on_disconnect': false,
+      'eager_build': true,
+    });
 
     await turn.submit('Nova pergunta');
     await turn.respondToApproval(ApprovalChoice.once);
@@ -1100,6 +1203,7 @@ void main() {
       'session_id': 'live-session',
       'text': 'Nova pergunta',
     });
+    expect(socket.paramsFor('prompt.submit'), isNot(contains('input_id')));
     expect(socket.paramsFor('approval.respond')['session_id'], 'live-session');
 
     final eventsFuture = turn.events.take(7).toList();
@@ -1903,9 +2007,122 @@ void main() {
     },
   );
 
-  test('anexo e envio usam uma conexão e uma retomada só', () async {
+  for (final (mode, authority) in [('legado', false), ('Webapp', true)]) {
+    test(
+      'anexo e envio usam uma conexão e uma retomada só no modo $mode',
+      () async {
+        final sockets = <_FakeGatewaySocket>[];
+        final adapter = _DashboardAdapter();
+        final repository = DashboardGatewayRepository(
+          store: _MemoryDashboardSessionStore(
+            session: (
+              baseUrl: 'https://dashboard.example:8443',
+              cookies: {'session': 'opaque'},
+            ),
+          ),
+          dio: Dio()..httpClientAdapter = adapter,
+          socketConnector: (uri, {required headers}) async {
+            final socket = _FakeGatewaySocket(
+              readyPayload: authority
+                  ? const {'session_authority': true}
+                  : null,
+            );
+            sockets.add(socket);
+            return socket;
+          },
+        );
+
+        final prepared = await repository.attachFile(
+          storedSessionId: 'stored-session',
+          attachment: _fileAttachment(),
+        );
+        expect(prepared.status, ComposerAttachmentStatus.uploaded);
+        expect(prepared.refText, '@file:.hermes/desktop-attachments/nota.txt');
+
+        final turn = await repository.openLiveTurn(
+          storedSessionId: 'stored-session',
+        );
+        await turn.submit('Leia o anexo');
+
+        expect(sockets, hasLength(1));
+        expect(sockets.single.methods, [
+          'session.resume',
+          'file.attach',
+          'session.history',
+          'prompt.submit',
+        ]);
+        // A86: com os bytes no `data_url`, o caminho do telefone não sai do
+        // aparelho. O gateway prefere `path` quando ele existe no host, então um
+        // homônimo lá trocaria o anexo sem aviso.
+        final attach = sockets.single.paramsFor('file.attach');
+        expect(
+          attach.keys,
+          unorderedEquals(['session_id', 'name', 'data_url']),
+        );
+        expect(attach['name'], 'nota.txt');
+        expect(attach['data_url'], 'data:text/plain;base64,AQID');
+        expect(attach.toString(), isNot(contains('/storage/emulated')));
+        expect(sockets.single.paramsFor('session.resume'), {
+          'session_id': 'stored-session',
+          if (!authority) ...{
+            'source': 'mobile',
+            'close_on_disconnect': false,
+            'eager_build': true,
+            'omit_messages': true,
+          },
+        });
+        expect(
+          adapter.requests
+              .where((request) => request.uri.path == '/api/auth/ws-ticket')
+              .length,
+          1,
+        );
+
+        await turn.close();
+      },
+    );
+  }
+
+  test(
+    'authority envia input_id novo em cada submit explícito igual',
+    () async {
+      final socket = _FakeGatewaySocket(
+        readyPayload: const {'session_authority': true},
+      );
+      final repository = DashboardGatewayRepository(
+        store: _MemoryDashboardSessionStore(
+          session: (
+            baseUrl: 'https://dashboard.example:8443',
+            cookies: {'session': 'opaque'},
+          ),
+        ),
+        dio: Dio()..httpClientAdapter = _DashboardAdapter(),
+        socketConnector: (uri, {required headers}) async => socket,
+      );
+      final turn = await repository.openLiveTurn(
+        storedSessionId: 'stored-session',
+      );
+      await turn.submit('mesmo texto');
+      await turn.submit('mesmo texto');
+      final submissions = socket.requests
+          .where((request) => request['method'] == 'prompt.submit')
+          .toList();
+      expect(submissions.first['params'], {
+        'session_id': 'live-session',
+        'text': 'mesmo texto',
+        'input_id': isA<String>(),
+      });
+      final ids = submissions
+          .map((request) => (request['params'] as Map)['input_id'])
+          .toList();
+      expect(ids, everyElement(isA<String>()));
+      expect(ids.toSet(), hasLength(2));
+      await turn.close();
+    },
+  );
+
+  test('reabrir a conversa após submit não retransmite o prompt', () async {
     final sockets = <_FakeGatewaySocket>[];
-    final adapter = _DashboardAdapter();
     final repository = DashboardGatewayRepository(
       store: _MemoryDashboardSessionStore(
         session: (
@@ -1913,58 +2130,31 @@ void main() {
           cookies: {'session': 'opaque'},
         ),
       ),
-      dio: Dio()..httpClientAdapter = adapter,
+      dio: Dio()..httpClientAdapter = _DashboardAdapter(),
       socketConnector: (uri, {required headers}) async {
-        final socket = _FakeGatewaySocket();
+        final socket = _FakeGatewaySocket(
+          readyPayload: const {'session_authority': true},
+        );
         sockets.add(socket);
         return socket;
       },
     );
-
-    final prepared = await repository.attachFile(
-      storedSessionId: 'stored-session',
-      attachment: _fileAttachment(),
-    );
-    expect(prepared.status, ComposerAttachmentStatus.uploaded);
-    expect(prepared.refText, '@file:.hermes/desktop-attachments/nota.txt');
-
-    final turn = await repository.openLiveTurn(
+    final first = await repository.openLiveTurn(
       storedSessionId: 'stored-session',
     );
-    await turn.submit('Leia o anexo');
-
-    expect(sockets, hasLength(1));
-    expect(sockets.single.methods, [
-      'session.resume',
-      'file.attach',
-      'session.history',
-      'prompt.submit',
-    ]);
-    // A86: com os bytes no `data_url`, o caminho do telefone não sai do
-    // aparelho. O gateway prefere `path` quando ele existe no host, então um
-    // homônimo lá trocaria o anexo sem aviso.
-    final attach = sockets.single.paramsFor('file.attach');
-    expect(attach.keys, unorderedEquals(['session_id', 'name', 'data_url']));
-    expect(attach['name'], 'nota.txt');
-    expect(attach['data_url'], 'data:text/plain;base64,AQID');
-    expect(attach.toString(), isNot(contains('/storage/emulated')));
-    // A retomada do anexo é a mesma do turno: `eager_build` impede que o build
-    // disparado pelo attach fique sem transporte ao fechar o socket.
-    expect(sockets.single.paramsFor('session.resume'), {
-      'session_id': 'stored-session',
-      'source': 'mobile',
-      'close_on_disconnect': false,
-      'eager_build': true,
-      'omit_messages': true,
-    });
+    await first.submit('uma mensagem');
+    await first.close();
+    final reconnected = await repository.openLiveTurn(
+      storedSessionId: 'stored-session',
+      recover: true,
+    );
     expect(
-      adapter.requests
-          .where((request) => request.uri.path == '/api/auth/ws-ticket')
-          .length,
-      1,
+      sockets
+          .expand((socket) => socket.methods)
+          .where((method) => method == 'prompt.submit'),
+      hasLength(1),
     );
-
-    await turn.close();
+    await reconnected.close();
   });
 
   test('vários anexos compartilham a mesma conexão preparada', () async {
@@ -2824,6 +3014,7 @@ final class _FakeGatewaySocket implements GatewaySocket {
 
   final String firstEvent;
   final Map<String, dynamic>? readyPayload;
+  bool get sessionAuthority => readyPayload?['session_authority'] == true;
   final Map<String, dynamic>? replayResult;
   final void Function(String method, _FakeGatewaySocket socket)? onCall;
   final Map<String, dynamic>? Function(String method)? resultFor;

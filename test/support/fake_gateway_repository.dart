@@ -6,6 +6,7 @@ import 'package:hermes_mobile/domain/models/agent_file.dart';
 import 'package:hermes_mobile/domain/models/approval_request.dart';
 import 'package:hermes_mobile/domain/models/gateway_command.dart';
 import 'package:hermes_mobile/domain/models/composer_attachment.dart';
+import 'package:hermes_mobile/domain/models/conversation.dart';
 import 'package:hermes_mobile/domain/models/run_event.dart';
 import 'package:hermes_mobile/domain/models/gateway_inflight.dart';
 import 'package:hermes_mobile/domain/models/hermes_skill.dart';
@@ -21,6 +22,7 @@ import 'package:hermes_mobile/domain/repositories/gateway_repository.dart';
 class FakeGatewayRepository implements GatewayRepository {
   FakeGatewayRepository({
     this.paired = true,
+    this.authorityConversation,
     this.authenticateHandler,
     List<FakeGatewayLiveTurn>? turns,
     Map<String, List<SessionMessage>>? histories,
@@ -28,6 +30,7 @@ class FakeGatewayRepository implements GatewayRepository {
        histories = {...?histories};
 
   bool paired;
+  final Conversation? authorityConversation;
   final Future<void> Function({
     required String baseUrl,
     required String username,
@@ -43,6 +46,12 @@ class FakeGatewayRepository implements GatewayRepository {
 
   @override
   Future<bool> hasSession() async => paired;
+
+  @override
+  Future<Conversation?> createAuthorityConversation({
+    String? model,
+    String? provider,
+  }) async => authorityConversation;
 
   @override
   Future<List<SessionMessage>> conversationHistory({

@@ -4,6 +4,7 @@ import '../models/agent_file.dart';
 import '../models/approval_request.dart';
 import '../models/gateway_command.dart';
 import '../models/composer_attachment.dart';
+import '../models/conversation.dart';
 import '../models/gateway_inflight.dart';
 import '../models/gateway_recovery.dart';
 import '../models/hermes_skill.dart';
@@ -113,6 +114,13 @@ abstract interface class GatewayRepository {
     required String baseUrl,
     required String username,
     required String password,
+  });
+
+  /// Cria uma sessão gravável na Webapp. Retorna `null` quando o Dashboard
+  /// não oferece session authority ou o handshake falha antes da criação.
+  Future<Conversation?> createAuthorityConversation({
+    String? model,
+    String? provider,
   });
 
   /// Prepara um anexo e devolve a referência `@file:` usada no prompt.
@@ -395,6 +403,8 @@ GatewayOperationException gatewayRpcFailure({
   required String message,
 }) => GatewayOperationException(
   switch (code) {
+    4001 when message == 'session_read_only' =>
+      'Esta conversa está disponível apenas para leitura na Webapp. Abra uma nova conversa para continuar.',
     4001 => 'A sessão foi encerrada no Hermes. Abra a conversa de novo.',
     4015 || -32602 =>
       'O Hermes recusou os dados enviados para ${gatewayActionLabel(method)}.',

@@ -28,6 +28,21 @@ Após validação, registrar o resultado na mudança correspondente, atualizar
 e os aceites consolidados ficam no vault pessoal, em "Histórico e decisões do
 loop" do projeto Hermes Mobile.
 
+## [ ] Gateway Webapp — Legacy e Webapp isolada
+
+No emulador Android, a Webapp v0.23.5 isolada passou pareamento, criação pelo
+gateway, envio com `.txt`, resposta com execução de ferramenta e retorno do
+segundo plano após o socket fechar durante o turno. O histórico persistiu cada
+prompt uma vez. O modo legado passou a validação do adaptador contra o
+`hermes serve` v0.23.5. O roteiro em aparelho físico segue pendente.
+
+- Pareie cada modo e abra uma conversa retomada; confira mensagens anteriores.
+- Envie uma mensagem uma vez e confira o recibo enfileirado e a resposta.
+- Durante uma resposta, confira uma ferramenta ao vivo e sua saída.
+- Coloque o app em background, retorne e confira a continuidade do turno.
+- Interrompa a conexão e reconecte; confira que o texto não foi enviado outra vez.
+- Prepare um anexo simples e envie uma mensagem que o referencia.
+
 ## [ ] A104: baixar arquivo entregue na conversa
 
 - Receba um `MEDIA:` não-imagem que esteja em uma pasta permitida no servidor.

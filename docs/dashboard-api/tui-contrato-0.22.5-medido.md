@@ -40,13 +40,27 @@ usados seguem iguais; o que mudou está nas seções seguintes.
   recusado (`tui_gateway/ws_legacy_fallback.py:31-58`); clarify usa
   `clarify.respond`. O cliente registra a flag e o diagnóstico de conexão a
   mostra. Só `gateway/run_api.py:97` liga esse modo; o `hermes dashboard` do
-  Docker não.
+  Docker não. No modo authority, `session.resume` recebe somente
+  `{session_id}`; o caminho legado conserva os campos próprios de cada chamada.
+  `prompt.submit` requer `input_id` junto a `session_id` e `text`; o Mobile gera
+  um identificador novo por envio lógico.
+- **Criação na Webapp v0.23.5.** Quando o gateway anuncia session authority,
+  o Mobile cria a conversa por `session.create` e usa o `stored_session_id`
+  na lista e nas retomadas. Sessões antigas sem vínculo com a autoridade
+  podem estar disponíveis apenas para leitura na Webapp. No `hermes serve`,
+  a criação continua no `POST /api/sessions`, assim como em conversas iniciadas
+  com instruções que dependem da Runs API.
+- **Replay na Webapp v0.23.5.** O cursor usa a época da conversa devolvida por
+  `session.resume`. A recuperação envia `replay_epoch` e `last_sequence` em
+  `session.events.since`. No `hermes serve`, o cursor continua usando a época
+  do handshake e `session.events.since` recebe `last_seen`.
 
-## Pendente
+## Validação local na v0.23.5
 
-- **Validar o Mobile em session authority.** Turno, aprovação, clarify
-  (`clarify.respond` em vez de `clarify.lock`) e retomada nunca rodaram contra
-  esse modo. Fazer quando houver um gateway configurado assim.
+O adaptador passou login, retomada, anexo, resposta, eventos de ferramenta e
+reconexão durante o turno em instâncias isoladas da Webapp e do `hermes serve`.
+O histórico ficou com um único prompt. Aprovação e esclarecimento em session
+authority seguem pendentes.
 
 ## Novos e opcionais
 
