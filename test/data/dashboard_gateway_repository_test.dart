@@ -2121,6 +2121,79 @@ void main() {
     },
   );
 
+  test('Parar na Webapp usa a geração do turno e respeita a fila', () async {
+    final socket = _FakeGatewaySocket(
+      readyPayload: const {'session_authority': true},
+      resultFor: (method) => switch (method) {
+        'session.resume' => {
+          'session_id': 'live-session',
+          'running': true,
+          'execution_generation': 7,
+        },
+        'prompt.submit' => {'status': 'queued', 'admission_id': 'este-turno'},
+        _ => null,
+      },
+    );
+    final turn = await _replayRepository(
+      socket,
+    ).openLiveTurn(storedSessionId: 'stored-session');
+    addTearDown(turn.close);
+    final events = turn.events.listen((_) {});
+    addTearDown(events.cancel);
+
+    await turn.interrupt();
+    expect(socket.paramsFor('session.interrupt'), {
+      'session_id': 'live-session',
+      'execution_generation': 7,
+    });
+
+    await turn.submit('Enfileirado');
+    socket.emit(
+      'message.start',
+      const {},
+      sessionId: 'live-session',
+      seq: 1,
+      executionGeneration: 8,
+      admissionId: 'outro-turno',
+    );
+    await Future<void>.delayed(Duration.zero);
+    await expectLater(
+      turn.interrupt(),
+      throwsA(isA<GatewayOperationException>()),
+    );
+    expect(
+      socket.methods.where((method) => method == 'session.interrupt'),
+      hasLength(1),
+    );
+
+    socket.emit(
+      'message.start',
+      const {},
+      sessionId: 'live-session',
+      seq: 2,
+      executionGeneration: 9,
+      admissionId: 'este-turno',
+    );
+    await Future<void>.delayed(Duration.zero);
+    await turn.interrupt();
+    expect(socket.paramsFor('session.interrupt'), {
+      'session_id': 'live-session',
+      'execution_generation': 9,
+    });
+  });
+
+  test('Parar no gateway legado envia somente o id da sessão', () async {
+    final socket = _FakeGatewaySocket();
+    final turn = await _replayRepository(
+      socket,
+    ).openLiveTurn(storedSessionId: 'stored-session');
+    addTearDown(turn.close);
+    await turn.interrupt();
+    expect(socket.paramsFor('session.interrupt'), {
+      'session_id': 'live-session',
+    });
+  });
+
   test('reabrir a conversa após submit não retransmite o prompt', () async {
     final sockets = <_FakeGatewaySocket>[];
     final repository = DashboardGatewayRepository(
@@ -3129,6 +3202,8 @@ final class _FakeGatewaySocket implements GatewaySocket {
     Map<String, dynamic> payload, {
     String? sessionId,
     int? seq,
+    int? executionGeneration,
+    String? admissionId,
   }) {
     if (_stream.isClosed) return;
     _stream.add(
@@ -3140,6 +3215,8 @@ final class _FakeGatewaySocket implements GatewaySocket {
           'payload': payload,
           'session_id': ?sessionId,
           'seq': ?seq,
+          'execution_generation': ?executionGeneration,
+          'admission_id': ?admissionId,
         },
       }),
     );

@@ -8,6 +8,7 @@ import 'package:hermes_mobile/data/hermes_repository_provider.dart';
 import 'package:hermes_mobile/data/gateway_repository_provider.dart';
 import 'package:hermes_mobile/domain/repositories/gateway_repository.dart';
 import 'package:hermes_mobile/domain/models/chat_message.dart';
+import 'package:hermes_mobile/domain/models/capabilities.dart';
 import 'package:hermes_mobile/domain/models/conversation.dart';
 import 'package:hermes_mobile/domain/models/run.dart';
 import 'package:hermes_mobile/features/chat/chat_controller.dart';
@@ -34,8 +35,15 @@ Future<void> pumpWidgetUntil(
   throw StateError('Condição não atingida a tempo');
 }
 
+class _ApiWithoutStop extends FakeHermesRepository {
+  _ApiWithoutStop() : super(messages: {'session-2': []});
+
+  @override
+  Future<Capabilities> capabilities() async => const Capabilities();
+}
+
 void main() {
-  testWidgets('A79: falha do Parar aparece no aviso e não encerra a resposta', (
+  testWidgets('A79: Parar do gateway funciona sem run_stop na API', (
     tester,
   ) async {
     final turn = FakeGatewayLiveTurn(
@@ -44,9 +52,7 @@ void main() {
     )..interruptError = const GatewayOperationException('Recusa de teste.');
     final container = ProviderContainer(
       overrides: [
-        hermesRepositoryProvider.overrideWithValue(
-          FakeHermesRepository(messages: {'session-2': []}),
-        ),
+        hermesRepositoryProvider.overrideWithValue(_ApiWithoutStop()),
         gatewayRepositoryProvider.overrideWithValue(
           FakeGatewayRepository(turns: [turn]),
         ),

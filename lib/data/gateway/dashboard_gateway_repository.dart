@@ -382,7 +382,7 @@ class DashboardGatewayRepository implements GatewayRepository {
           method: 'session.resume',
         );
       }
-      client.bindSessionId(liveSessionId, replayEpoch: resumed['replay_epoch']);
+      client.bindSession(liveSessionId, resumed);
       final staged = _StagedGatewaySession(
         client: client,
         storedSessionId: storedSessionId,
@@ -1292,7 +1292,7 @@ class DashboardGatewayRepository implements GatewayRepository {
           method: 'session.resume',
         );
       }
-      client.bindSessionId(liveSessionId, replayEpoch: resumed['replay_epoch']);
+      client.bindSession(liveSessionId, resumed);
       return await _liveTurnFrom(
         client: client,
         storedSessionId: stored,
@@ -1451,7 +1451,7 @@ class DashboardGatewayRepository implements GatewayRepository {
       final id = fresh['session_id'];
       if (id is String && id.isNotEmpty) {
         recoveredLiveId = id;
-        client.bindSessionId(id, replayEpoch: fresh['replay_epoch']);
+        client.bindSession(id, fresh);
       }
       initialHistory = _historyFrom(fresh);
       recoveredRunning = _sessionIsRunning(fresh);
@@ -1820,6 +1820,9 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
   });
 
   final _GatewaySocketClient _client;
+  bool _submitted = false;
+  String? _admissionId;
+  int? _admissionGeneration;
 
   @override
   final String storedSessionId;
@@ -1917,6 +1920,9 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
     if (trimmed.isEmpty) {
       throw const GatewayOperationException('A mensagem não pode estar vazia.');
     }
+    _submitted = true;
+    _admissionId = null;
+    _admissionGeneration = null;
     try {
       final result = await _client.call('prompt.submit', {
         'session_id': liveSessionId,
@@ -1924,6 +1930,13 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
         if (_client.sessionAuthority)
           'input_id': DashboardGatewayRepository._newRequestId(),
       });
+      _admissionId = DashboardGatewayRepository._optionalText(
+        result['admission_id'],
+      );
+      _admissionGeneration = switch (result['execution_generation']) {
+        final int generation => generation,
+        _ => null,
+      };
       return GatewayPromptReceipt(
         status: result['status'] is String
             ? result['status'] as String
@@ -1958,7 +1971,22 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
 
   @override
   Future<void> interrupt() async {
-    await _client.call('session.interrupt', {'session_id': liveSessionId});
+    final params = <String, dynamic>{'session_id': liveSessionId};
+    if (_client.sessionAuthority) {
+      // Um prompt enfileirado ainda não tem geração. Usar a do snapshot nesse
+      // caso poderia interromper o turno anterior.
+      final generation = _submitted
+          ? _admissionGeneration ?? _client.generationForAdmission(_admissionId)
+          : _client.executionGeneration;
+      if (generation == null) {
+        throw const GatewayOperationException(
+          'O Hermes ainda não identificou a execução deste turno. Tente parar novamente em instantes.',
+          method: 'session.interrupt',
+        );
+      }
+      params['execution_generation'] = generation;
+    }
+    await _client.call('session.interrupt', params);
   }
 
   @override
@@ -2328,6 +2356,8 @@ final class _GatewaySocketClient {
   final _queuedUnboundRequests = <GatewayServerRequestFrame>[];
   String? _sessionId;
   String? _replayEpoch;
+  int? _executionGeneration;
+  String? _executionAdmissionId;
 
   /// `gateway.ready.session_authority`: o Dashboard é servido pelo listener do
   /// próprio gateway, que atende `session.*` e `prompt.*` com regras próprias.
@@ -2348,6 +2378,10 @@ final class _GatewaySocketClient {
   Future<void> get ready => _ready.future;
   Future<void> get capabilitiesReady => _capabilities ?? Future<void>.value();
   Stream<GatewayFrame> get events => _events.stream;
+  int? get executionGeneration => _executionGeneration;
+
+  int? generationForAdmission(String? id) =>
+      id != null && id == _executionAdmissionId ? _executionGeneration : null;
 
   GatewayReplayCursor? get cursor => _sessionId == null || _replayEpoch == null
       ? null
@@ -2409,6 +2443,8 @@ final class _GatewaySocketClient {
                   payload: frame.payload,
                   sessionId: frame.sessionId,
                   seq: frame.seq,
+                  executionGeneration: frame.executionGeneration,
+                  admissionId: frame.admissionId,
                   replayed: true,
                 );
               })
@@ -2455,16 +2491,26 @@ final class _GatewaySocketClient {
     _queuedEvents.clear();
   }
 
-  void bindSessionId(String sessionId, {required Object? replayEpoch}) {
-    if (_sessionId != null && _sessionId != sessionId.trim()) {
+  void bindSession(String sessionId, Map<String, dynamic> snapshot) {
+    final sid = sessionId.trim();
+    final changedSession = _sessionId != sid;
+    if (changedSession) {
       _lastSeenSeq = 0;
     }
-    if (sessionAuthority && replayEpoch is String && replayEpoch.isNotEmpty) {
+    if (sessionAuthority) {
       // Na Webapp, a época da conversa vem do resume. A do handshake é global.
-      if (_replayEpoch != replayEpoch) _lastSeenSeq = 0;
-      _replayEpoch = replayEpoch;
+      final replayEpoch = snapshot['replay_epoch'];
+      if (replayEpoch is String && replayEpoch.isNotEmpty) {
+        if (_replayEpoch != replayEpoch) _lastSeenSeq = 0;
+        _replayEpoch = replayEpoch;
+      }
+      final generation = snapshot['execution_generation'];
+      if (changedSession || generation != _executionGeneration) {
+        _executionAdmissionId = null;
+      }
+      _executionGeneration = generation is int ? generation : null;
     }
-    _sessionId = sessionId.trim();
+    _sessionId = sid;
     final pending = List<GatewayServerRequestFrame>.from(
       _queuedUnboundRequests,
     );
@@ -2513,6 +2559,15 @@ final class _GatewaySocketClient {
       if (sid == _sessionId && seq != null) {
         if (seq <= _lastSeenSeq) return;
         _lastSeenSeq = seq;
+      }
+      final generation = frame.executionGeneration;
+      if (sessionAuthority &&
+          sid == _sessionId &&
+          generation != null &&
+          generation >= (_executionGeneration ?? -1)) {
+        if (generation != _executionGeneration) _executionAdmissionId = null;
+        _executionGeneration = generation;
+        _executionAdmissionId = frame.admissionId ?? _executionAdmissionId;
       }
       if (frame.replayed) {
         turnCapture.rawFrame(

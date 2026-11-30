@@ -314,6 +314,8 @@ abstract interface class GatewayLiveTurn {
   Future<void> close();
 }
 
+bool isGatewayTurnId(String? runId) => runId?.startsWith('gateway:') ?? false;
+
 final class GatewayAuthenticationRequired implements Exception {
   const GatewayAuthenticationRequired([
     this.message = 'Entre no Dashboard para enviar anexos.',
@@ -405,6 +407,8 @@ GatewayOperationException gatewayRpcFailure({
   switch (code) {
     4001 when message == 'session_read_only' =>
       'Esta conversa está disponível apenas para leitura na Webapp. Abra uma nova conversa para continuar.',
+    4001 when method == 'session.interrupt' && message == 'stale_generation' =>
+      'A execução mudou antes de ser interrompida. Confira o turno atual.',
     4001 => 'A sessão foi encerrada no Hermes. Abra a conversa de novo.',
     4015 || -32602 =>
       'O Hermes recusou os dados enviados para ${gatewayActionLabel(method)}.',

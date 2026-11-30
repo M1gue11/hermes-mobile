@@ -48,6 +48,8 @@ final class GatewayEventFrame extends GatewayFrame {
     required this.payload,
     this.sessionId,
     this.seq,
+    this.executionGeneration,
+    this.admissionId,
     this.replayed = false,
   });
 
@@ -55,6 +57,8 @@ final class GatewayEventFrame extends GatewayFrame {
   final Map<String, dynamic> payload;
   final String? sessionId;
   final int? seq;
+  final int? executionGeneration;
+  final String? admissionId;
   final bool replayed;
 }
 
@@ -136,6 +140,12 @@ GatewayFrame decodeGatewayFrame(String raw) {
           ? params['session_id'] as String
           : null,
       seq: params['seq'] is int ? params['seq'] as int : null,
+      executionGeneration: params['execution_generation'] is int
+          ? params['execution_generation'] as int
+          : null,
+      admissionId: params['admission_id'] is String
+          ? params['admission_id'] as String
+          : null,
     );
   }
   if (hasId && decoded['method'] is String) {

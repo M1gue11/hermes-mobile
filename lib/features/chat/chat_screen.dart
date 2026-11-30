@@ -642,10 +642,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       loading: () => 'Verificando API…',
       error: (_, _) => 'Falha ao verificar API',
     );
-    final canStop = boot.maybeWhen(
-      data: (value) => value.capabilities.features.runStop,
-      orElse: () => false,
-    );
+    final canStop =
+        isGatewayTurnId(state.runId) ||
+        boot.maybeWhen(
+          data: (value) => value.capabilities.features.runStop,
+          orElse: () => false,
+        );
     final searchHits = _searching
         ? conversationSearchMatches(state.messages, _search.text)
         : const <int>[];
@@ -1959,7 +1961,7 @@ class _SendButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = HermesTokens.of(context);
     final aceso = enabled && !awaitingApproval;
-    final parando = streaming && !awaitingApproval;
+    final parando = streaming && aceso;
     final fundo = parando ? t.accentInk : (aceso ? t.accent : t.surface);
     return _ComposerButton(
       icon: awaitingApproval
@@ -1973,11 +1975,11 @@ class _SendButton extends StatelessWidget {
                 ? 'Executar comando'
                 : 'Enviar mensagem'),
       background: fundo,
-      foreground: (aceso || parando) ? t.bg : t.faint,
-      border: (aceso || parando) ? null : t.line,
+      foreground: aceso ? t.bg : t.faint,
+      border: aceso ? null : t.line,
       // O brilho só acende quando o botão de fato faz alguma coisa: é o sinal
       // de que a ação está armada, e não decoração permanente.
-      glow: (aceso || parando) ? fundo : null,
+      glow: aceso ? fundo : null,
       onTap: awaitingApproval ? null : onTap,
     );
   }

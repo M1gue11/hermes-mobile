@@ -50,6 +50,9 @@ enum _GatewayTurnStart { unavailable, submitted, uncertain, notSubmitted }
 /// Coordena sessão, histórico persistido e streaming da Runs API.
 @Riverpod(keepAlive: true)
 class ChatController extends _$ChatController {
+  // O Hermes usa `local-` mais o SHA-256 do recibo para sessões da autoridade.
+  static final _authoritySessionId = RegExp(r'^local-[0-9a-f]{64}$');
+
   StreamSubscription<RunEvent>? _sub;
   GatewayLiveTurn? _gatewayTurn;
   Future<GatewayLiveTurn>? _openingCommandSession;
@@ -114,6 +117,8 @@ class ChatController extends _$ChatController {
 
     final ActiveRunRecord? active;
     try {
+      await _activeRunWrites;
+      if (!_canListen(epoch, generation)) return;
       active = await _activeRuns.read(sessionId);
     } catch (_) {
       return;
@@ -469,11 +474,16 @@ class ChatController extends _$ChatController {
     final visible = displayText ?? text;
     final title = state.messages.isEmpty ? _titleFrom(visible) : state.title;
     final sessionId = state.sessionId!;
+    final authoritySession = _authoritySessionId.hasMatch(sessionId);
     final epoch = _epoch;
+    // Uma retomada em curso pode ainda estar lendo o turno anterior. Seu
+    // resultado não deve substituir a conversa depois de um novo envio.
+    ++_listenerGeneration;
 
     state = state.copyWith(
       title: title,
       streaming: true,
+      runId: null,
       messages: [
         ...state.messages,
         ChatMessage.user(
@@ -506,6 +516,7 @@ class ChatController extends _$ChatController {
         sessionId: sessionId,
         assistantMessageId: asstId,
         epoch: epoch,
+        allowRunsFallback: !requiresGateway && !authoritySession,
       );
       if (gatewayStart == _GatewayTurnStart.submitted) {
         ref.read(chatDraftsProvider.notifier).clear(sessionId);
@@ -522,7 +533,6 @@ class ChatController extends _$ChatController {
         return false;
       }
       if (requiresGateway) {
-        turnCapture.transportFallback('anexo exige o gateway; Runs recusado');
         _fail(
           asstId,
           state.instructions.trim().isNotEmpty
@@ -530,6 +540,17 @@ class ChatController extends _$ChatController {
                     'Limpe as instruções ou envie os anexos sem elas.'
               : 'Anexos só seguem pelo gateway, que não abriu agora. O texto '
                     'e os anexos continuam no composer; tente de novo.',
+          epoch: epoch,
+          clearActiveRun: true,
+        );
+        return false;
+      }
+      if (authoritySession) {
+        _fail(
+          asstId,
+          state.instructions.trim().isNotEmpty
+              ? 'Instruções por turno exigem uma conversa criada pelo Hermes API Server.'
+              : 'Não foi possível retomar a conversa pela Webapp. O texto continua no composer; tente de novo.',
           epoch: epoch,
           clearActiveRun: true,
         );
@@ -581,8 +602,11 @@ class ChatController extends _$ChatController {
     final id = state.runId;
     if (!state.streaming) return 'Não há um turno em andamento para parar.';
     try {
-      final turn = _gatewayTurn;
-      if (turn != null) {
+      if (isGatewayTurnId(id)) {
+        final turn = _gatewayTurn;
+        if (turn == null) {
+          return 'O app está reconectando ao gateway. Tente parar novamente em instantes.';
+        }
         await turn.interrupt();
       } else {
         if (id == null) {
@@ -858,20 +882,25 @@ class ChatController extends _$ChatController {
     required String sessionId,
     required String assistantMessageId,
     required int epoch,
+    required bool allowRunsFallback,
   }) async {
+    void logFallback(String reason) {
+      if (allowRunsFallback) turnCapture.transportFallback(reason);
+    }
+
     // O contrato TUI confirmado não tem campo `instructions` por prompt.
     // Ignorar uma preferência explícita seria pior que manter o transporte
     // compatível; Runs segue responsável por esse caso até o runtime anunciar
     // uma forma equivalente.
     if (state.instructions.trim().isNotEmpty) {
-      turnCapture.transportFallback('a conversa tem instruções explícitas');
+      logFallback('a conversa tem instruções explícitas');
       return _GatewayTurnStart.unavailable;
     }
     if (!_canListen(epoch)) return _GatewayTurnStart.unavailable;
     final listenerGeneration = _listenerGeneration;
     final gateway = await _pairedGateway();
     if (gateway == null) {
-      turnCapture.transportFallback('nenhuma sessão pareada do Dashboard');
+      logFallback('nenhuma sessão pareada do Dashboard');
       return _GatewayTurnStart.unavailable;
     }
     if (!_canListen(epoch, listenerGeneration)) {
@@ -888,9 +917,7 @@ class ChatController extends _$ChatController {
     } catch (error) {
       // Nenhum prompt foi enviado: cair para Runs aqui não duplica o turno.
       // Mas cair calado foi o que escondeu A67 por semanas.
-      turnCapture.transportFallback(
-        'openLiveTurn recusou (${error.runtimeType})',
-      );
+      logFallback('openLiveTurn recusou (${error.runtimeType})');
       return _GatewayTurnStart.unavailable;
     }
     if (!_canListen(epoch, listenerGeneration)) {

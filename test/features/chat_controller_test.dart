@@ -34,6 +34,16 @@ Future<void> pumpUntil(bool Function() condition, {int max = 8000}) async {
   throw StateError('Condição não atingida a tempo');
 }
 
+class _DelayedRunClearStore extends MemoryActiveRunStore {
+  final allowClear = Completer<void>();
+
+  @override
+  Future<void> clear(String sessionId) async {
+    await allowClear.future;
+    await super.clear(sessionId);
+  }
+}
+
 ProviderContainer makeContainer([
   FakeHermesRepository? repository,
   ActiveRunStore? activeRuns,
@@ -1440,6 +1450,69 @@ void main() {
     },
   );
 
+  test('voltar após resposta concluída não reabre o turno anterior', () async {
+    final runs = _DelayedRunClearStore();
+    final first = FakeGatewayLiveTurn(
+      storedSessionId: 'session-2',
+      liveSessionId: 'first',
+    );
+    final next = FakeGatewayLiveTurn(
+      storedSessionId: 'session-2',
+      liveSessionId: 'next',
+    );
+    final gateway = FakeGatewayRepository(turns: [first, next]);
+    final container = makeContainer(null, runs, gateway);
+    addTearDown(container.dispose);
+    final controller = container.read(chatControllerProvider.notifier);
+
+    await controller.newChat();
+    expect(await controller.send('Primeiro turno'), isTrue);
+    first.add(const RunEvent.completed(output: 'Primeira resposta'));
+    await controller.setLiveUpdatesVisible(false);
+    final resumed = controller.setLiveUpdatesVisible(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(gateway.openedSessionIds, hasLength(1));
+
+    final followup = controller.send('Próximo turno');
+    runs.allowClear.complete();
+    await resumed;
+    expect(await followup, isTrue);
+    expect(gateway.openedSessionIds, hasLength(2));
+    expect(next.submitted, ['Próximo turno']);
+  });
+
+  test(
+    'falha de socket da Webapp mantém o rascunho até reenvio explícito',
+    () async {
+      final sessionId = 'local-${'a' * 64}';
+      final gateway = FakeGatewayRepository();
+      final api = FakeHermesRepository(messages: {sessionId: []});
+      final container = makeContainer(api, null, gateway);
+      addTearDown(container.dispose);
+      final controller = container.read(chatControllerProvider.notifier);
+      final drafts = container.read(chatDraftsProvider.notifier);
+      await controller.openConversation(Conversation(id: sessionId));
+      drafts.update(sessionId, 'Nova pergunta');
+
+      expect(await controller.send('Nova pergunta'), isFalse);
+      expect(api.historicos, isEmpty);
+      expect(drafts.draftFor(sessionId), 'Nova pergunta');
+      expect(
+        (controller.state.messages.last as AssistantMessage).error,
+        contains('Webapp'),
+      );
+
+      final turn = FakeGatewayLiveTurn(
+        storedSessionId: sessionId,
+        liveSessionId: sessionId,
+      );
+      gateway.turns.add(turn);
+      expect(await controller.send('Nova pergunta'), isTrue);
+      expect(turn.submitted, ['Nova pergunta']);
+      expect(api.historicos, isEmpty);
+    },
+  );
+
   test('retomada do Dashboard abre novo socket sem reenviar prompt', () async {
     final first = FakeGatewayLiveTurn(
       storedSessionId: 'session-2',
@@ -1474,9 +1547,12 @@ void main() {
 
     await controller.setLiveUpdatesVisible(false);
     expect(first.closed, isTrue);
+    expect(await controller.stop(), contains('reconectando'));
     await controller.setLiveUpdatesVisible(true);
     expect(gateway.openedSessionIds, ['session-2', 'session-2']);
     expect(second.submitted, isEmpty);
+    expect(await controller.stop(), isNull);
+    expect(second.interrupted, isTrue);
     await controller.setLiveUpdatesVisible(true);
     expect(gateway.openedSessionIds, hasLength(2));
   });
