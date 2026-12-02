@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:hermes_mobile/domain/models/agent_file.dart';
 import 'package:hermes_mobile/domain/models/approval_request.dart';
+import 'package:hermes_mobile/domain/models/clarify_request.dart';
 import 'package:hermes_mobile/domain/models/gateway_command.dart';
 import 'package:hermes_mobile/domain/models/composer_attachment.dart';
 import 'package:hermes_mobile/domain/models/conversation.dart';
@@ -503,6 +504,8 @@ class FakeGatewayLiveTurn implements GatewayLiveTurn {
   Future<void> respondToApproval(
     ApprovalChoice choice, {
     String? requestId,
+    String? promptId,
+    int? executionGeneration,
   }) async => approvals.add(choice);
 
   @override
@@ -510,6 +513,7 @@ class FakeGatewayLiveTurn implements GatewayLiveTurn {
     required String requestId,
     required String questionId,
     required Object answer,
+    ClarifyRequest? request,
   }) async {
     final error = clarificationError;
     if (error != null) throw error;

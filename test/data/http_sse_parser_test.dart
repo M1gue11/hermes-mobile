@@ -164,6 +164,19 @@ void main() {
       expect((event! as RunApprovalResolved).choice, isNull);
     });
 
+    test('clarify.request da Runs API chega como pergunta da execução', () {
+      final event = HttpHermesRepository.parseSse(
+        null,
+        '{"event":"clarify.request","run_id":"run_9","prompt_id":"clarify_1",'
+        '"execution_generation":3,"question":"Qual cor?","choices":["Azul"]}',
+      );
+
+      final request = (event! as RunClarifyRequest).request;
+      expect(request.requestId, 'clarify_1');
+      expect(request.executionGeneration, 3);
+      expect(request.questions.single.choices, ['Azul']);
+    });
+
     test('run.interrupted encerra a run como cancelada', () {
       final event = HttpHermesRepository.parseSse(
         null,

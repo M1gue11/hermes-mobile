@@ -667,58 +667,95 @@ class ChatController extends _$ChatController {
   Future<String?> respondToApproval(ApprovalChoice choice) async {
     final pending = state.pendingApproval;
     if (pending == null) return null;
+    final epoch = _epoch;
+
+    bool isCurrent() =>
+        _epoch == epoch && identical(state.pendingApproval, pending);
 
     try {
       final turn = _gatewayTurn;
-      if (turn != null && pending.runId == turn.turnId) {
-        await turn.respondToApproval(choice, requestId: pending.requestId);
+      if (isGatewayTurnId(pending.runId)) {
+        if (turn == null || pending.runId != turn.turnId) {
+          return 'O app está reconectando ao gateway. Tente novamente em instantes.';
+        }
+        await turn.respondToApproval(
+          choice,
+          requestId: pending.requestId,
+          promptId: pending.promptId,
+          executionGeneration: pending.executionGeneration,
+        );
       } else {
         await _repo.respondToApproval(pending, choice);
       }
-      state = state.copyWith(pendingApproval: null, approvalError: null);
+      if (isCurrent()) {
+        state = state.copyWith(pendingApproval: null, approvalError: null);
+      }
       return null;
     } on ApprovalException catch (recusa) {
       // O pedido morreu no servidor, então sai da tela junto com o motivo: um
       // card que não responde a mais nenhum toque seria pior.
-      state = state.copyWith(
-        pendingApproval: null,
-        approvalError: recusa.message,
-      );
+      if (isCurrent()) {
+        state = state.copyWith(
+          pendingApproval: null,
+          approvalError: recusa.message,
+        );
+      }
       return recusa.message;
+    } on GatewayOperationException catch (error) {
+      if (isCurrent()) state = state.copyWith(approvalError: error.message);
+      return error.message;
     } catch (_) {
       final mensagem = approvalFailureMessage(ApprovalFailure.falhaDoServidor);
-      state = state.copyWith(approvalError: mensagem);
+      if (isCurrent()) state = state.copyWith(approvalError: mensagem);
       return mensagem;
     }
   }
 
-  /// Trava a resposta de uma pergunta do batch por `clarify.lock`. O servidor
-  /// é dono do conjunto de respostas; a cópia local espelha o replay e a última
-  /// edição, e o último lock resolve o pedido.
+  /// Envia a resposta ao prompt ou trava uma pergunta do batch no gateway.
   Future<String?> respondToClarification(
     Object answer, {
     required String questionId,
   }) async {
     final pending = state.pendingClarification;
     final turn = _gatewayTurn;
+    final runId = state.runId;
     final validAnswer = answer is String
         ? answer.trim().isNotEmpty
         : answer is List &&
               answer.isNotEmpty &&
               answer.every((item) => item is String);
-    if (pending == null || turn == null || !validAnswer) return null;
+    if (pending == null || !validAnswer) return null;
+    if (runId == null || (isGatewayTurnId(runId) && turn?.turnId != runId)) {
+      return 'O app está reconectando ao gateway. Tente novamente em instantes.';
+    }
     final id = questionId.trim();
     if (id.isEmpty ||
         (pending.isAnswered(id) && !pending.canEditAnswer(id)) ||
         !pending.questions.any((question) => question.id == id)) {
       return null;
     }
+    final epoch = _epoch;
+
+    bool isCurrent() =>
+        _epoch == epoch && identical(state.pendingClarification, pending);
+
     try {
-      final response = await turn.lockClarification(
-        requestId: pending.requestId,
-        questionId: id,
-        answer: answer,
-      );
+      final response = isGatewayTurnId(runId)
+          ? await turn!.lockClarification(
+              requestId: pending.requestId,
+              questionId: id,
+              answer: answer,
+              request: pending,
+            )
+          : ClarifyResponse(
+              expired: !await _repo.respondToClarification(
+                runId,
+                pending,
+                answer,
+              ),
+              remaining: const [],
+            );
+      if (!isCurrent()) return null;
       if (response.expired) {
         state = state.copyWith(
           pendingClarification: null,
@@ -738,11 +775,17 @@ class ChatController extends _$ChatController {
       );
       return null;
     } on GatewayOperationException catch (error) {
-      state = state.copyWith(clarificationError: error.message);
+      if (isCurrent()) {
+        state = state.copyWith(clarificationError: error.message);
+      }
       return error.message;
+    } on HermesFailure catch (error) {
+      final message = _legivel(error);
+      if (isCurrent()) state = state.copyWith(clarificationError: message);
+      return message;
     } catch (_) {
       const message = 'O gateway não conseguiu registrar a resposta.';
-      state = state.copyWith(clarificationError: message);
+      if (isCurrent()) state = state.copyWith(clarificationError: message);
       return message;
     }
   }
@@ -1880,6 +1923,28 @@ class ChatController extends _$ChatController {
         );
         _fail(id, error ?? 'Falha na run', epoch: epoch, clearActiveRun: true);
       case RunUnknown(:final type, :final data):
+        if (type == 'approval.settled' || type == 'clarify.settled') {
+          final id = data['prompt_id'];
+          final generation = data['execution_generation'];
+          final approval = state.pendingApproval;
+          final clarification = state.pendingClarification;
+          if (type == 'approval.settled' &&
+              approval != null &&
+              approval.executionGeneration == generation &&
+              approval.promptId == id) {
+            state = state.copyWith(pendingApproval: null, approvalError: null);
+          }
+          if (type == 'clarify.settled' &&
+              clarification != null &&
+              clarification.executionGeneration == generation &&
+              clarification.requestId == id) {
+            state = state.copyWith(
+              pendingClarification: null,
+              clarificationError: null,
+            );
+          }
+          break;
+        }
         if (type == 'approval.cancelled') {
           final pending = state.pendingApproval;
           final ids = data['request_ids'];

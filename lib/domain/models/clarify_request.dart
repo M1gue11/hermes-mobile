@@ -7,6 +7,24 @@ import 'dart:convert';
 /// string, como exige o servidor. `null` é um skip confirmado.
 typedef ClarifyAnswer = Object?;
 
+String? clarifyAnswerToWire(Object answer) {
+  if (answer is String) {
+    final text = answer.trim();
+    return text.isEmpty ? null : text;
+  }
+  if (answer is List && answer.isNotEmpty) {
+    final choices = answer
+        .whereType<String>()
+        .map((item) => item.trim())
+        .toList();
+    if (choices.length == answer.length &&
+        choices.every((item) => item.isNotEmpty)) {
+      return jsonEncode(choices);
+    }
+  }
+  return null;
+}
+
 class ClarifyQuestion {
   const ClarifyQuestion({
     required this.id,
@@ -21,11 +39,11 @@ class ClarifyQuestion {
   final bool multiSelect;
 }
 
-/// Pedido `clarify` que o Gateway TUI manda como server request JSON-RPC.
+/// Pedido de esclarecimento do gateway.
 ///
-/// É sempre um batch de perguntas (`questions`), e cada uma é travada por
-/// `clarify.lock`; o último lock resolve o pedido no servidor. [requestId] é o
-/// `id` do envelope do server request. Em reconnect, [answers] contém as
+/// Um server request traz um batch respondido por `clarify.lock`.
+/// Um evento `clarify.request` traz uma pergunta vinculada à execução.
+/// [requestId] guarda o id do envelope ou o id do prompt. Em reconnect, [answers] contém as
 /// respostas já travadas. Respostas não nulas podem ser editadas e travadas de
 /// novo até a última pergunta; `null` representa skip e continua concluído.
 class ClarifyRequest {
@@ -33,11 +51,13 @@ class ClarifyRequest {
     required this.requestId,
     required this.questions,
     this.answers = const {},
+    this.executionGeneration,
   });
 
   final String requestId;
   final List<ClarifyQuestion> questions;
   final Map<String, ClarifyAnswer> answers;
+  final int? executionGeneration;
 
   bool get isValid => requestId.isNotEmpty && questions.isNotEmpty;
   bool isAnswered(String questionId) => answers.containsKey(questionId);
@@ -54,6 +74,7 @@ class ClarifyRequest {
         requestId: requestId,
         questions: questions,
         answers: {...answers, questionId: answer},
+        executionGeneration: executionGeneration,
       );
 
   factory ClarifyRequest.fromGateway(Map<String, dynamic> payload) {
@@ -62,6 +83,28 @@ class ClarifyRequest {
       requestId: _string(payload['request_id']),
       questions: questions,
       answers: _answers(payload['answers'], questions),
+    );
+  }
+
+  factory ClarifyRequest.fromPrompt(Map<String, dynamic> payload) {
+    final id = _string(payload['prompt_id']);
+    final question = _string(payload['question']);
+    final generation = payload['execution_generation'];
+    final choices = _choices(payload['choices']);
+    return ClarifyRequest(
+      requestId: id,
+      executionGeneration: generation is int ? generation : null,
+      questions: id.isEmpty || question.isEmpty || generation is! int
+          ? const []
+          : [
+              ClarifyQuestion(
+                id: id,
+                question: question,
+                choices: choices,
+                multiSelect:
+                    payload['multi_select'] == true && choices.isNotEmpty,
+              ),
+            ],
     );
   }
 

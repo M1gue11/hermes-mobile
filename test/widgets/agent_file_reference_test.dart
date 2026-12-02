@@ -43,6 +43,24 @@ final _theme = ThemeData(
 );
 
 void main() {
+  // pumpAndSettle avança as animações, mas o sistema de arquivos usa tempo real.
+  Future<void> waitForFileWork(
+    WidgetTester tester,
+    bool Function() completed, {
+    required String description,
+  }) async {
+    final elapsed = Stopwatch()..start();
+    while (!completed()) {
+      if (elapsed.elapsed > const Duration(seconds: 10)) {
+        fail('Tempo esgotado aguardando $description.');
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+  }
+
   Future<void> mount(
     WidgetTester tester,
     FakeGatewayRepository gateway,
@@ -78,10 +96,12 @@ void main() {
     final saver = _Saver();
     await mount(tester, gateway, saver);
     expect(gateway.arquivosBaixados, isEmpty);
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Baixar arquivo'));
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-    });
+    await tester.tap(find.text('Baixar arquivo'));
+    await waitForFileWork(
+      tester,
+      () => find.text('Salvo · 3 B').evaluate().isNotEmpty,
+      description: 'a exportação e a limpeza do arquivo temporário',
+    );
     await tester.pumpAndSettle();
     expect(gateway.arquivosBaixados, [_path]);
     expect(saver.bytes, [1, 2, 3]);
@@ -98,6 +118,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    const refusal = 'O servidor não permite baixar este arquivo.';
     final gateway = FakeGatewayRepository()
       ..downloadHandler =
           ({
@@ -105,20 +126,17 @@ void main() {
             required destination,
             required onProgress,
             required cancelled,
-          }) async => throw const GatewayOperationException(
-            'O servidor não permite baixar este arquivo.',
-          );
+          }) async => throw const GatewayOperationException(refusal);
     final saver = _Saver();
     await mount(tester, gateway, saver, scale: 1.8);
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Baixar arquivo'));
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-    });
-    await tester.pumpAndSettle();
-    expect(
-      find.text('O servidor não permite baixar este arquivo.'),
-      findsOneWidget,
+    await tester.tap(find.text('Baixar arquivo'));
+    await waitForFileWork(
+      tester,
+      () => find.text(refusal).evaluate().isNotEmpty,
+      description: 'a recusa e a reativação do botão de download',
     );
+    await tester.pumpAndSettle();
+    expect(find.text(refusal), findsOneWidget);
     expect(find.text('Baixar arquivo'), findsOneWidget);
     expect(saver.path, isNull);
     expect(tester.takeException(), isNull);
@@ -147,16 +165,20 @@ void main() {
             };
       await mount(tester, gateway, _Saver());
       await tester.tap(find.text('Baixar arquivo'));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      await waitForFileWork(
+        tester,
+        () => started.isCompleted,
+        description: 'o início da gravação do arquivo parcial',
       );
-      await tester.pump();
       expect(started.isCompleted, isTrue);
       await tester.pumpWidget(const SizedBox());
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      await waitForFileWork(
+        tester,
+        () =>
+            cancelledDownload.isCompleted &&
+            !File(partial!).parent.existsSync(),
+        description: 'o cancelamento e a remoção do diretório temporário',
       );
-      await tester.pump();
       expect(cancelledDownload.isCompleted, isTrue);
       expect(File(partial!).existsSync(), isFalse);
       expect(tester.takeException(), isNull);

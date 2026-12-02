@@ -1022,31 +1022,153 @@ class DashboardGatewayRepository implements GatewayRepository {
 
   @override
   Future<SpokenAudio> speak(String text) async {
-    final session = await _requireSession();
-    final response = await _authorizedRequest(
-      session,
-      '/api/audio/speak',
-      method: 'POST',
-      data: {'text': text},
-      // Síntese de uma resposta longa pode levar dezenas de segundos.
-      receiveTimeout: const Duration(seconds: 90),
-    );
-    final body = response.data;
-    final dataUrl = body is Map ? body['data_url'] : null;
-    UriData? data;
-    if (dataUrl is String && dataUrl.startsWith('data:')) {
-      try {
-        data = UriData.parse(dataUrl);
-      } on FormatException {
-        data = null;
-      }
-    }
-    if (data == null || !data.isBase64) {
+    final input = text.trim();
+    if (input.isEmpty) {
       throw const GatewayOperationException(
-        'O Dashboard não devolveu o áudio.',
+        'A resposta não tem texto para ler.',
       );
     }
-    return (bytes: data.contentAsBytes(), mimeType: data.mimeType);
+    final session = await _requireSession();
+    final Response<Object?> response;
+    try {
+      response = await _authorizedRequest(
+        session,
+        '/api/audio/speak',
+        method: 'POST',
+        data: {'text': input},
+        receiveTimeout: const Duration(seconds: 90),
+      );
+    } on GatewayOperationException catch (error) {
+      if (error.httpStatus != 404 && error.httpStatus != 405) rethrow;
+      return _speakViaWebappSocket(await _requireSession(), input);
+    }
+    final body = response.data;
+    final dataUrl = body is Map ? body['data_url'] : null;
+    if (dataUrl is String && dataUrl.startsWith('data:')) {
+      try {
+        final data = UriData.parse(dataUrl);
+        if (data.isBase64 && data.mimeType.startsWith('audio/')) {
+          final bytes = data.contentAsBytes();
+          if (bytes.isNotEmpty) return (bytes: bytes, mimeType: data.mimeType);
+        }
+      } on FormatException {
+        // O resultado não é uma data URL de áudio válida.
+      }
+    }
+    throw const GatewayOperationException(
+      'O Dashboard não devolveu um áudio válido.',
+    );
+  }
+
+  /// A Webapp pode expor a síntese por um socket dedicado, com ticket próprio.
+  Future<SpokenAudio> _speakViaWebappSocket(
+    DashboardSession session,
+    String text,
+  ) async {
+    const unavailable = GatewayOperationException(
+      'Este endereço do Hermes não disponibiliza a geração de áudio.',
+    );
+    final Response<Map<String, dynamic>> response;
+    try {
+      response = await _authorizedPost(
+        session,
+        '/api/webapp/socket-ticket?socket=speak-stream',
+        data: const {},
+      );
+    } on GatewayOperationException catch (error) {
+      if (error.httpStatus == 404 || error.httpStatus == 405) throw unavailable;
+      rethrow;
+    }
+    final ticket = response.data?['ticket'];
+    if (ticket is! String || ticket.isEmpty) throw unavailable;
+
+    final pcm = BytesBuilder(copy: false);
+    int? sampleRate;
+    int? channels;
+    GatewaySocket? socket;
+    try {
+      socket = await _socketConnector(
+        _webSocketUri(session.baseUrl, ticket, path: '/api/audio/speak-stream'),
+        headers: {'Origin': session.baseUrl},
+      ).timeout(const Duration(seconds: 15));
+      socket.add(jsonEncode({'text': text, 'done': true}));
+      await for (final frame in socket.stream.timeout(
+        const Duration(seconds: 90),
+      )) {
+        if (frame is List<int>) {
+          if (pcm.length + frame.length > 32 * 1024 * 1024) break;
+          pcm.add(frame);
+          continue;
+        }
+        if (frame is! String) continue;
+        final message = jsonDecode(frame);
+        if (message is! Map) break;
+        switch (message['type']) {
+          case 'start':
+            final rate = message['sample_rate'];
+            final count = message['channels'];
+            sampleRate = rate is int && rate > 0 && rate <= 192000
+                ? rate
+                : null;
+            channels = count is int && (count == 1 || count == 2)
+                ? count
+                : null;
+          case 'end':
+            if (sampleRate != null &&
+                channels != null &&
+                pcm.isNotEmpty &&
+                pcm.length % (channels * 2) == 0) {
+              return (
+                bytes: _waveAudio(pcm.takeBytes(), sampleRate, channels),
+                mimeType: 'audio/wav',
+              );
+            }
+            throw const GatewayOperationException(
+              'O Hermes devolveu um áudio inválido.',
+            );
+          case 'fallback':
+          case 'error':
+            throw const GatewayOperationException(
+              'O Hermes não conseguiu sintetizar esta resposta.',
+            );
+        }
+      }
+    } on WebSocketException {
+      throw unavailable;
+    } on TimeoutException {
+      throw const GatewayOperationException(
+        'O Hermes demorou demais para gerar o áudio.',
+      );
+    } on FormatException {
+      throw const GatewayOperationException(
+        'O Hermes devolveu um áudio inválido.',
+      );
+    } finally {
+      await socket?.close();
+    }
+    throw const GatewayOperationException(
+      'O Hermes encerrou a síntese sem devolver um áudio completo.',
+    );
+  }
+
+  static Uint8List _waveAudio(Uint8List pcm, int sampleRate, int channels) {
+    final header = ByteData(44)
+      ..setUint32(0, 0x52494646) // RIFF
+      ..setUint32(4, 36 + pcm.length, Endian.little)
+      ..setUint32(8, 0x57415645) // WAVE
+      ..setUint32(12, 0x666d7420) // fmt
+      ..setUint32(16, 16, Endian.little)
+      ..setUint16(20, 1, Endian.little) // PCM
+      ..setUint16(22, channels, Endian.little)
+      ..setUint32(24, sampleRate, Endian.little)
+      ..setUint32(28, sampleRate * channels * 2, Endian.little)
+      ..setUint16(32, channels * 2, Endian.little)
+      ..setUint16(34, 16, Endian.little)
+      ..setUint32(36, 0x64617461) // data
+      ..setUint32(40, pcm.length, Endian.little);
+    return Uint8List(44 + pcm.length)
+      ..setAll(0, header.buffer.asUint8List())
+      ..setAll(44, pcm);
   }
 
   static const _pushDevicesPath = '/api/plugins/mobile-push/devices';
@@ -1652,11 +1774,15 @@ class DashboardGatewayRepository implements GatewayRepository {
 
   static bool supportsBaseUrl(String raw) => _normalizeBaseUrl(raw) != null;
 
-  static Uri _webSocketUri(String baseUrl, String ticket) {
+  static Uri _webSocketUri(
+    String baseUrl,
+    String ticket, {
+    String path = '/api/ws',
+  }) {
     final baseUri = Uri.parse(baseUrl);
     return baseUri.replace(
       scheme: baseUri.scheme == 'http' ? 'ws' : 'wss',
-      path: '/api/ws',
+      path: path,
       queryParameters: {'ticket': ticket},
     );
   }
@@ -1963,36 +2089,46 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
         'A orientação não pode estar vazia.',
       );
     }
-    await _client.call('session.steer', {
+    final result = await _client.call('session.steer', {
       'session_id': liveSessionId,
       'text': trimmed,
+      if (_client.sessionAuthority)
+        'execution_generation': _requireTurnGeneration('session.steer'),
     });
+    if (result['status'] == 'rejected') {
+      throw const GatewayOperationException(
+        'A execução atual não aceitou a orientação.',
+        method: 'session.steer',
+      );
+    }
   }
 
   @override
   Future<void> interrupt() async {
-    final params = <String, dynamic>{'session_id': liveSessionId};
-    if (_client.sessionAuthority) {
-      // Um prompt enfileirado ainda não tem geração. Usar a do snapshot nesse
-      // caso poderia interromper o turno anterior.
-      final generation = _submitted
-          ? _admissionGeneration ?? _client.generationForAdmission(_admissionId)
-          : _client.executionGeneration;
-      if (generation == null) {
-        throw const GatewayOperationException(
-          'O Hermes ainda não identificou a execução deste turno. Tente parar novamente em instantes.',
-          method: 'session.interrupt',
-        );
-      }
-      params['execution_generation'] = generation;
-    }
-    await _client.call('session.interrupt', params);
+    await _client.call('session.interrupt', {
+      'session_id': liveSessionId,
+      if (_client.sessionAuthority)
+        'execution_generation': _requireTurnGeneration('session.interrupt'),
+    });
   }
+
+  // Um envio enfileirado ainda não tem geração própria. A do snapshot
+  // poderia direcionar o controle ao turno anterior.
+  int _requireTurnGeneration(String method) =>
+      (_submitted
+          ? _admissionGeneration ?? _client.generationForAdmission(_admissionId)
+          : _client.executionGeneration) ??
+      (throw GatewayOperationException(
+        'O Hermes ainda não identificou a execução deste turno. Tente novamente em instantes.',
+        method: method,
+      ));
 
   @override
   Future<void> respondToApproval(
     ApprovalChoice choice, {
     String? requestId,
+    String? promptId,
+    int? executionGeneration,
   }) async {
     if (requestId?.trim().isNotEmpty == true) {
       // O contrato do server request fixa `all: false`; "aprovar para a sessão"
@@ -2003,11 +2139,36 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
       });
       return;
     }
-    await _client.call('approval.respond', {
-      'session_id': liveSessionId,
-      'choice': choice.wireValue,
-      'all': false,
-    });
+    try {
+      if (_client.sessionAuthority &&
+          (promptId == null ||
+              promptId.isEmpty ||
+              executionGeneration == null)) {
+        throw const GatewayOperationException(
+          'O gateway não identificou a execução deste pedido de aprovação.',
+          method: 'approval.respond',
+        );
+      }
+      final result = await _client.call('approval.respond', {
+        'session_id': liveSessionId,
+        'choice': choice.wireValue,
+        if (_client.sessionAuthority) ...{
+          'prompt_id': promptId,
+          'execution_generation': executionGeneration,
+        } else ...{
+          'all': false,
+          'request_id': ?promptId,
+        },
+      });
+      if (result['status'] == 'already_resolved' || result['resolved'] == 0) {
+        throw const ApprovalException(ApprovalFailure.semPendencia);
+      }
+    } on GatewayOperationException catch (error) {
+      if (error.detail == 'stale_generation') {
+        throw const ApprovalException(ApprovalFailure.semPendencia);
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -2015,8 +2176,9 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
     required String requestId,
     required String questionId,
     required Object answer,
+    ClarifyRequest? request,
   }) async {
-    final normalized = _clarifyAnswerWire(answer);
+    final normalized = clarifyAnswerToWire(answer);
     if (requestId.trim().isEmpty ||
         questionId.trim().isEmpty ||
         normalized == null) {
@@ -2025,11 +2187,52 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
         method: 'clarify.lock',
       );
     }
-    final result = await _client.call('clarify.lock', {
-      'request_id': requestId,
-      'question_id': questionId,
-      'answer': normalized,
-    });
+    if (request?.executionGeneration case final generation?) {
+      try {
+        final result = await _client.call('clarify.respond', {
+          'session_id': liveSessionId,
+          'prompt_id': requestId,
+          'execution_generation': generation,
+          'answer': normalized,
+        });
+        return ClarifyResponse(
+          expired: result['status'] == 'already_resolved',
+          remaining: const [],
+        );
+      } on GatewayOperationException catch (error) {
+        if (error.detail == 'stale_generation') {
+          return const ClarifyResponse(expired: true);
+        }
+        rethrow;
+      }
+    }
+    final Map<String, dynamic> result;
+    try {
+      result = await _client.call('clarify.lock', {
+        'request_id': requestId,
+        'question_id': questionId,
+        'answer': normalized,
+      });
+    } on GatewayOperationException catch (error) {
+      // Webapps anteriores à inclusão de clarify.lock ainda aceitam o lote
+      // completo como resposta ao envelope original.
+      if (error.code != -32601 || request == null) rethrow;
+      final answers = {...request.answers, questionId: answer};
+      final remaining = [
+        for (final question in request.questions)
+          if (!answers.containsKey(question.id)) question.id,
+      ];
+      if (remaining.isEmpty) {
+        _client.respondToServerRequest(requestId, {
+          'answers': answers.map(
+            (id, value) =>
+                MapEntry(id, value == null ? null : clarifyAnswerToWire(value)),
+          ),
+          'outcome': 'submitted',
+        });
+      }
+      return ClarifyResponse(remaining: remaining);
+    }
     final remaining = result['remaining'];
     return ClarifyResponse(
       expired: result['status'] == 'expired',
@@ -2042,28 +2245,6 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
             )
           : null,
     );
-  }
-
-  static Object? _clarifyAnswer(Object answer) {
-    if (answer is String) {
-      final trimmed = answer.trim();
-      return trimmed.isEmpty ? null : trimmed;
-    }
-    if (answer is List) {
-      final values = answer
-          .whereType<String>()
-          .map((value) => value.trim())
-          .where((value) => value.isNotEmpty)
-          .toList(growable: false);
-      return values.isEmpty || values.length != answer.length ? null : values;
-    }
-    return null;
-  }
-
-  static String? _clarifyAnswerWire(Object answer) {
-    final normalized = _clarifyAnswer(answer);
-    if (normalized is List<String>) return jsonEncode(normalized);
-    return normalized as String?;
   }
 
   @override
@@ -2105,6 +2286,8 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
     final type = frame.type;
     final payload = <String, dynamic>{
       ...frame.payload,
+      if (frame.executionGeneration != null)
+        'execution_generation': frame.executionGeneration,
       if (frame.sessionId != null && frame.sessionId!.isNotEmpty)
         'session_id': frame.sessionId,
     };
@@ -2247,9 +2430,12 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
           ];
         }
         final request = ApprovalRequest.fromEvent(augmented);
-        if (request.command.isNotEmpty) {
+        if (request.command.isNotEmpty || request.description != null) {
           yield RunEvent.approvalRequest(request);
         }
+      case 'clarify.request':
+        final request = ClarifyRequest.fromPrompt(payload);
+        if (request.isValid) yield RunEvent.clarifyRequest(request);
       case 'secret.request':
         yield const RunEvent.activityPreview(
           'O Desktop precisa responder a um pedido de segredo.',
@@ -2511,6 +2697,26 @@ final class _GatewaySocketClient {
       _executionGeneration = generation is int ? generation : null;
     }
     _sessionId = sid;
+    if (snapshot['prompts'] case final List prompts when sessionAuthority) {
+      _queuedEvents.removeWhere(
+        (frame) =>
+            frame is GatewayEventFrame &&
+            frame.seq == null &&
+            (frame.type == 'approval.request' ||
+                frame.type == 'clarify.request'),
+      );
+      for (final prompt in prompts.whereType<Map<String, dynamic>>()) {
+        final kind = prompt['kind'];
+        if (kind != 'approval' && kind != 'clarify') continue;
+        _publishEvent(
+          GatewayEventFrame(
+            type: '$kind.request',
+            payload: prompt,
+            sessionId: sid,
+          ),
+        );
+      }
+    }
     final pending = List<GatewayServerRequestFrame>.from(
       _queuedUnboundRequests,
     );

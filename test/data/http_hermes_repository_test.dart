@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_mobile/domain/models/approval_request.dart';
+import 'package:hermes_mobile/domain/models/clarify_request.dart';
 import 'package:hermes_mobile/domain/models/cron_job.dart';
 import 'package:hermes_mobile/domain/models/hermes_failure.dart';
 import 'package:hermes_mobile/domain/models/run_event.dart';
@@ -175,6 +176,30 @@ void main() {
         );
 
         expect(adapter.ultimo!.data, {'choice': 'deny'});
+      });
+
+      test('esclarecimento da Runs API envia id e geração do prompt', () async {
+        final adapter = _RecordingAdapter({'status': 'resolved'});
+        final repository = HttpHermesRepository(
+          apiKey: 'test-key',
+          dio: Dio()..httpClientAdapter = adapter,
+        );
+        final request = ClarifyRequest.fromPrompt({
+          'prompt_id': 'question-1',
+          'execution_generation': 3,
+          'question': 'Qual cor?',
+        });
+
+        expect(
+          await repository.respondToClarification('run_9', request, 'Azul'),
+          isTrue,
+        );
+        expect(adapter.ultimo!.path, '/v1/runs/run_9/clarify');
+        expect(adapter.ultimo!.data, {
+          'request_id': 'question-1',
+          'execution_generation': 3,
+          'answer': 'Azul',
+        });
       });
 
       test('geração recusada vira pedido já resolvido', () {

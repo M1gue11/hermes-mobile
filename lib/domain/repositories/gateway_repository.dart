@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../models/agent_file.dart';
 import '../models/approval_request.dart';
+import '../models/clarify_request.dart';
 import '../models/gateway_command.dart';
 import '../models/composer_attachment.dart';
 import '../models/conversation.dart';
@@ -44,6 +45,7 @@ const allowedGatewayMethods = <String>{
   'session.steer',
   'session.interrupt',
   'clarify.lock',
+  'clarify.respond',
   'approval.respond',
   'client.capabilities',
   // Autorizado explicitamente pelo usuário em 2026-08-07 para anexos móveis.
@@ -85,6 +87,9 @@ const knownGatewayEvents = <String>{
   'approval.cancelled',
   'todo.updated',
   'approval.request',
+  'approval.settled',
+  'clarify.request',
+  'clarify.settled',
   'sudo.request',
   'sudo.expire',
   'secret.request',
@@ -304,11 +309,17 @@ abstract interface class GatewayLiveTurn {
   Future<GatewayCommandResult> executeCommand(String command);
   Future<void> steer(String text);
   Future<void> interrupt();
-  Future<void> respondToApproval(ApprovalChoice choice, {String? requestId});
+  Future<void> respondToApproval(
+    ApprovalChoice choice, {
+    String? requestId,
+    String? promptId,
+    int? executionGeneration,
+  });
   Future<ClarifyResponse> lockClarification({
     required String requestId,
     required String questionId,
     required Object answer,
+    ClarifyRequest? request,
   });
   Future<List<SessionMessage>> refreshHistory();
   Future<void> close();
@@ -438,6 +449,6 @@ String gatewayActionLabel(String method) => switch (method) {
   'session.steer' => 'orientar a resposta',
   'session.interrupt' => 'interromper a resposta',
   'approval.respond' => 'responder à aprovação',
-  'clarify.lock' => 'responder ao esclarecimento',
+  'clarify.lock' || 'clarify.respond' => 'responder ao esclarecimento',
   _ => 'concluir a operação',
 };

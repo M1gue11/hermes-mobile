@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:hermes_mobile/domain/models/approval_request.dart';
+import 'package:hermes_mobile/domain/models/clarify_request.dart';
 import 'package:hermes_mobile/domain/models/capabilities.dart';
 import 'package:hermes_mobile/domain/models/conversation.dart';
 import 'package:hermes_mobile/domain/models/cron_job.dart';
@@ -223,6 +224,13 @@ class FakeHermesRepository implements HermesRepository {
     }
     aprovacoes.add(choice);
   }
+
+  @override
+  Future<bool> respondToClarification(
+    String runId,
+    ClarifyRequest request,
+    Object answer,
+  ) async => true;
 
   /// Pares que o fake recusa, para exercitar o `409` sem servidor.
   final Set<String> recusa = {};

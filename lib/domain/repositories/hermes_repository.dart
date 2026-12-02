@@ -1,4 +1,5 @@
 import '../models/approval_request.dart';
+import '../models/clarify_request.dart';
 import '../models/capabilities.dart';
 import '../models/health_status.dart';
 import '../models/server_health.dart';
@@ -117,6 +118,13 @@ abstract interface class HermesRepository {
   Future<void> respondToApproval(
     ApprovalRequest request,
     ApprovalChoice choice,
+  );
+
+  /// Responde ao esclarecimento de uma run. Retorna false se já fechou.
+  Future<bool> respondToClarification(
+    String runId,
+    ClarifyRequest request,
+    Object answer,
   );
 
   /// Rotinas agendadas, incluindo as pausadas (`GET /api/jobs`). Um servidor

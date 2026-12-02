@@ -41,9 +41,8 @@ class ApprovalRequest {
   final String? requestId;
   final String? gatewayRequestId;
 
-  /// `request_id` e `execution_generation` do evento da Runs API. Desde a
-  /// session authority (0.22) o servidor só aceita a resposta com os dois, e a
-  /// geração recusa resposta atrasada de uma execução anterior.
+  /// Id e geração do pedido na Runs API ou no gateway com session authority.
+  /// A geração vincula a resposta à execução que abriu o pedido.
   final String? promptId;
   final int? executionGeneration;
 
@@ -75,7 +74,9 @@ class ApprovalRequest {
       runId: json['run_id']?.toString() ?? '',
       gatewayRequestId: _textoOuNulo(json['gateway_request_id']),
       requestId: serverRequest ? _textoOuNulo(json['request_id']) : null,
-      promptId: serverRequest ? null : _textoOuNulo(json['request_id']),
+      promptId: serverRequest
+          ? null
+          : _textoOuNulo(json['prompt_id'] ?? json['request_id']),
       executionGeneration: geracao is int ? geracao : null,
       command: (json['command'] ?? json['target'] ?? '').toString(),
       description: _textoOuNulo(json['description']),

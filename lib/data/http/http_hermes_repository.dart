@@ -8,6 +8,7 @@ import 'hermes_api_exception.dart';
 import '../../core/diagnostics/turn_capture.dart';
 import '../../domain/models/capabilities.dart';
 import '../../domain/models/approval_request.dart';
+import '../../domain/models/clarify_request.dart';
 import '../../domain/models/conversation.dart';
 import '../../domain/models/conversation_page.dart';
 import '../../domain/models/cron_job.dart';
@@ -430,7 +431,7 @@ class HttpHermesRepository implements HermesRepository {
     final promptId = request.promptId;
     final geracao = request.executionGeneration;
     try {
-      await _post<Map<String, dynamic>>(
+      final result = await _post<Map<String, dynamic>>(
         '/v1/runs/${request.runId}/approval',
         data: {
           'request_id': ?promptId,
@@ -438,11 +439,48 @@ class HttpHermesRepository implements HermesRepository {
           'choice': choice.wireValue,
         },
       );
+      if (result.data?['status'] == 'already_resolved') {
+        throw const ApprovalException(ApprovalFailure.semPendencia);
+      }
     } on HermesFailure catch (falha) {
       // Traduzido aqui para `lib/features/` não precisar conhecer `dio`.
       throw ApprovalException(
         approvalFailureFrom(statusCode: falha.statusCode, code: falha.code),
       );
+    }
+  }
+
+  @override
+  Future<bool> respondToClarification(
+    String runId,
+    ClarifyRequest request,
+    Object answer,
+  ) async {
+    final generation = request.executionGeneration;
+    final normalized = clarifyAnswerToWire(answer);
+    if (generation == null || normalized == null || request.requestId.isEmpty) {
+      throw const HermesFailure(HermesFailureKind.respostaInesperada);
+    }
+    try {
+      final result = await _post<Map<String, dynamic>>(
+        '/v1/runs/${Uri.encodeComponent(runId)}/clarify',
+        data: {
+          'request_id': request.requestId,
+          'execution_generation': generation,
+          'answer': normalized,
+        },
+      );
+      return switch (result.data?['status']) {
+        'resolved' => true,
+        'already_resolved' => false,
+        _ => throw const HermesFailure(HermesFailureKind.respostaInesperada),
+      };
+    } on HermesFailure catch (error) {
+      if (error.code == 'stale_generation' ||
+          error.code == 'approval_not_pending') {
+        return false;
+      }
+      rethrow;
     }
   }
 
@@ -671,6 +709,12 @@ class HttpHermesRepository implements HermesRepository {
       // Session authority: o pedido fechou, por este ou por outro cliente.
       case 'approval.settled':
         return const RunEvent.approvalResolved();
+      case 'clarify.request':
+        if (json != null) {
+          final request = ClarifyRequest.fromPrompt(json);
+          if (request.isValid) return RunEvent.clarifyRequest(request);
+        }
+        return RunEvent.unknown(type, json ?? const {});
       case 'run.completed':
         return RunEvent.completed(output: json?['output']?.toString());
       case 'run.failed':

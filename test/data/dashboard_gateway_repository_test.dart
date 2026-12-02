@@ -767,6 +767,48 @@ void main() {
       expect(audio.mimeType, 'audio/ogg');
     });
 
+    test(
+      'fala usa o socket de áudio da Webapp se o POST retorna 404',
+      () async {
+        final adapter = _DashboardAdapter(speakStatusCode: 404);
+        final socket = _SpeechSocket();
+        final speechRepository = DashboardGatewayRepository(
+          store: _MemoryDashboardSessionStore(
+            session: (
+              baseUrl: 'https://dashboard.example:8443',
+              cookies: {'session': 'opaque'},
+            ),
+          ),
+          dio: Dio()..httpClientAdapter = adapter,
+          socketConnector: (uri, {required headers}) async {
+            expect(uri.path, '/api/audio/speak-stream');
+            expect(uri.queryParameters, {'ticket': 'voice-ticket'});
+            expect(headers['Origin'], 'https://dashboard.example:8443');
+            return socket;
+          },
+        );
+
+        final audio = await speechRepository.speak('Olá');
+
+        expect(adapter.requests.map((r) => r.uri.path), [
+          '/api/audio/speak',
+          '/api/webapp/socket-ticket',
+        ]);
+        expect(adapter.requests.last.uri.queryParameters, {
+          'socket': 'speak-stream',
+        });
+        expect(socket.request, {'text': 'Olá', 'done': true});
+        expect(socket.closed, isTrue);
+        expect(audio.mimeType, 'audio/wav');
+        expect(ascii.decode(audio.bytes.sublist(0, 4)), 'RIFF');
+        expect(
+          ByteData.sublistView(audio.bytes).getUint32(24, Endian.little),
+          24000,
+        );
+        expect(audio.bytes.sublist(44), [1, 0, 2, 0]);
+      },
+    );
+
     test('MCP de plugin é recusado com a causa em português', () async {
       await expectLater(
         repository.setMcpServerEnabled('cua', enabled: false),
@@ -1476,6 +1518,126 @@ void main() {
     expect((socket.responses.single['error'] as Map)['code'], -32602);
     await turn.close();
   });
+
+  test(
+    'Webapp responde aos prompts da execução retomados no snapshot',
+    () async {
+      final socket = _FakeGatewaySocket(
+        readyPayload: const {'session_authority': true},
+        resultFor: (method) => switch (method) {
+          'session.resume' => {
+            'session_id': 'live-session',
+            'running': true,
+            'execution_generation': 8,
+            'prompts': [
+              {
+                'kind': 'approval',
+                'prompt_id': 'approve-1',
+                'execution_generation': 8,
+                'command': 'comando de teste',
+                'choices': ['once', 'deny'],
+              },
+              {
+                'kind': 'clarify',
+                'prompt_id': 'clarify-1',
+                'execution_generation': 8,
+                'question': 'Escolha as cores.',
+                'choices': ['Azul', 'Verde'],
+                'multi_select': true,
+              },
+            ],
+          },
+          'approval.respond' || 'clarify.respond' => {'status': 'resolved'},
+          _ => null,
+        },
+      );
+      final turn = await _replayRepository(
+        socket,
+      ).openLiveTurn(storedSessionId: 'stored-session');
+      final events = await turn.events.take(2).toList();
+      final approval = (events.first as RunApprovalRequest).request;
+      final clarify = (events.last as RunClarifyRequest).request;
+
+      await turn.respondToApproval(
+        ApprovalChoice.once,
+        promptId: approval.promptId,
+        executionGeneration: approval.executionGeneration,
+      );
+      final answer = await turn.lockClarification(
+        requestId: clarify.requestId,
+        questionId: clarify.questions.single.id,
+        answer: ['Azul', 'Verde'],
+        request: clarify,
+      );
+      await turn.steer('Continue o teste');
+
+      expect(socket.paramsFor('approval.respond'), {
+        'session_id': 'live-session',
+        'prompt_id': 'approve-1',
+        'execution_generation': 8,
+        'choice': 'once',
+      });
+      expect(socket.paramsFor('clarify.respond'), {
+        'session_id': 'live-session',
+        'prompt_id': 'clarify-1',
+        'execution_generation': 8,
+        'answer': '["Azul","Verde"]',
+      });
+      expect(answer.remaining, isEmpty);
+      expect(socket.paramsFor('session.steer')['execution_generation'], 8);
+      expect(socket.responses, isEmpty);
+      await turn.close();
+    },
+  );
+
+  test(
+    'Webapp sem clarify.lock responde ao envelope com o lote completo',
+    () async {
+      final socket = _FakeGatewaySocket(
+        readyPayload: const {'session_authority': true},
+        failures: const {
+          'clarify.lock': (code: -32601, message: 'unknown method'),
+        },
+      );
+      final turn = await _replayRepository(
+        socket,
+      ).openLiveTurn(storedSessionId: 'stored-session');
+      socket.emitServerRequest('srq-old-batch', 'clarify', {
+        'session_id': 'live-session',
+        'questions': [
+          {'qid': 'q0', 'question': 'Qual cor?'},
+          {'qid': 'q1', 'question': 'Qual tamanho?'},
+        ],
+      });
+      final request = (await turn.events.first as RunClarifyRequest).request;
+
+      final first = await turn.lockClarification(
+        requestId: request.requestId,
+        questionId: 'q0',
+        answer: 'Azul',
+        request: request,
+      );
+      expect(first.remaining, ['q1']);
+      expect(socket.responses, isEmpty);
+
+      final last = await turn.lockClarification(
+        requestId: request.requestId,
+        questionId: 'q1',
+        answer: 'Grande',
+        request: request.withAnswer('q0', 'Azul'),
+      );
+      expect(last.remaining, isEmpty);
+      expect(socket.responses.single, {
+        'jsonrpc': '2.0',
+        'id': 'srq-old-batch',
+        'result': {
+          'answers': {'q0': 'Azul', 'q1': 'Grande'},
+          'outcome': 'submitted',
+        },
+      });
+      await turn.close();
+    },
+  );
 
   test(
     'batch server request usa clarify.lock por qid e JSON para multiselect',
@@ -2736,11 +2898,13 @@ final class _DashboardAdapter implements HttpClientAdapter {
   _DashboardAdapter({
     this.loginStatusCode = 200,
     this.transcribeStatusCode = 200,
+    this.speakStatusCode = 200,
     this.expireFirstTranscription = false,
   });
 
   final int loginStatusCode;
   final int transcribeStatusCode;
+  final int speakStatusCode;
   final bool expireFirstTranscription;
   final List<RequestOptions> requests = [];
   var _transcriptionCount = 0;
@@ -2881,12 +3045,18 @@ final class _DashboardAdapter implements HttpClientAdapter {
       }, 200);
     }
     if (options.uri.path == '/api/audio/speak') {
+      if (speakStatusCode != 200) {
+        return _json({'detail': 'Not Found'}, speakStatusCode);
+      }
       return _json({
         'ok': true,
         'data_url': 'data:audio/ogg;base64,${base64Encode([7, 8, 9])}',
         'mime_type': 'audio/ogg',
         'provider': 'edge',
       }, 200);
+    }
+    if (options.uri.path == '/api/webapp/socket-ticket') {
+      return _json({'ticket': 'voice-ticket'}, 200);
     }
     if (options.uri.path == '/api/pairing') {
       return _json({
@@ -3064,6 +3234,27 @@ DashboardGatewayRepository _replayRepository(_FakeGatewaySocket socket) =>
       dio: Dio()..httpClientAdapter = _DashboardAdapter(),
       socketConnector: (uri, {required headers}) async => socket,
     );
+
+final class _SpeechSocket implements GatewaySocket {
+  Map<String, dynamic>? request;
+  bool closed = false;
+
+  @override
+  Stream<dynamic> get stream => Stream.fromIterable([
+    '{"type":"start","sample_rate":24000,"channels":1}',
+    Uint8List.fromList([1, 0, 2, 0]),
+    '{"type":"end"}',
+  ]);
+
+  @override
+  int? get closeCode => null;
+
+  @override
+  void add(String data) => request = jsonDecode(data) as Map<String, dynamic>;
+
+  @override
+  Future<void> close() async => closed = true;
+}
 
 final class _FakeGatewaySocket implements GatewaySocket {
   _FakeGatewaySocket({
