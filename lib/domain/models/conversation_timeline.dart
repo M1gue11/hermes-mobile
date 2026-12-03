@@ -57,6 +57,16 @@ List<ChatMessage> conversationTimeline(
     if (message.displayKind == 'hidden') continue;
     switch (message.role) {
       case 'user':
+        if (message.displayKind == 'steer') {
+          final text = _steeringText(message.content);
+          if (text.isNotEmpty) {
+            pendingActivity.add(
+              TurnActivity.steering(id: nextActivityId(message), text: text),
+            );
+            lastPending = message;
+          }
+          continue;
+        }
         // Um turno do agente nunca atravessa a fala seguinte do usuário: o que
         // estiver pendente pertence ao turno que acabou. Vale mesmo quando a
         // fala não tem conteúdo: o turno anterior acabou de qualquer forma.
@@ -108,10 +118,12 @@ List<ChatMessage> conversationTimeline(
         final nextRows = persisted
             .skip(messageIndex + 1)
             .where((m) => m.displayKind != 'hidden' && m.role != 'system');
-        final beforeTool =
+        final continuesTurn =
             calls.isNotEmpty ||
-            (nextRows.isNotEmpty && nextRows.first.role == 'tool');
-        if (beforeTool && message.content.trim().isNotEmpty) {
+            (nextRows.isNotEmpty &&
+                (nextRows.first.role == 'tool' ||
+                    nextRows.first.displayKind == 'steer'));
+        if (continuesTurn && message.content.trim().isNotEmpty) {
           pendingActivity.add(
             TurnActivity.commentary(
               id: nextActivityId(message),
@@ -128,7 +140,7 @@ List<ChatMessage> conversationTimeline(
           );
         }
         pendingTools = toolsFromTurnActivity(pendingActivity);
-        if (message.content.trim().isEmpty || beforeTool) {
+        if (message.content.trim().isEmpty || continuesTurn) {
           // Turno intermediário: guarda a atividade e não vira bolha.
           lastPending = message;
           continue;
@@ -171,6 +183,18 @@ List<ChatMessage> conversationTimeline(
 
   flushPending();
   return timeline;
+}
+
+String _steeringText(String content) {
+  const opener = '[OUT-OF-BAND USER MESSAGE — a direct message from the user,';
+  const closer = '\n[/OUT-OF-BAND USER MESSAGE]';
+  final text = content.trim();
+  final firstLine = text.indexOf('\n');
+  if (text.startsWith(opener) && text.endsWith(closer) && firstLine >= 0) {
+    final end = text.length - closer.length;
+    return firstLine < end ? text.substring(firstLine + 1, end).trim() : '';
+  }
+  return text;
 }
 
 /// O reasoning nativo tem precedência sobre o campo legado.

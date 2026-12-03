@@ -301,9 +301,13 @@ abstract interface class GatewayLiveTurn {
   GatewayReplayCursor? get cursor;
   GatewayRecoveryMode get recoveryMode;
   List<SessionMessage> get initialHistory;
+  bool get canEnqueue;
+  List<GatewayPendingPrompt> get pendingPrompts;
   Stream<RunEvent> get events;
 
   Future<GatewayPromptReceipt> submit(String text);
+  Future<GatewayPromptReceipt> enqueue(String text, {required String inputId});
+  void followAdmission(String admissionId, int? generation);
   Future<GatewayCommandCatalog> commandCatalog();
   Future<GatewaySlashCompletions> completeSlash(String text);
   Future<GatewayCommandResult> executeCommand(String command);
@@ -336,9 +340,58 @@ final class GatewayAuthenticationRequired implements Exception {
 }
 
 class GatewayPromptReceipt {
-  const GatewayPromptReceipt({this.status = 'streaming', this.userRowId});
+  const GatewayPromptReceipt({
+    this.status = 'streaming',
+    this.userRowId,
+    this.admissionId,
+    this.outcome,
+  });
   final String status;
   final int? userRowId;
+  final String? admissionId;
+  final String? outcome;
+}
+
+class GatewayPendingPrompt {
+  const GatewayPendingPrompt({
+    required this.admissionId,
+    required this.inputId,
+    required this.text,
+    required this.status,
+    this.executionGeneration,
+  });
+
+  final String admissionId;
+  final String inputId;
+  final String text;
+  final String status;
+  final int? executionGeneration;
+
+  bool get isQueued => status == 'queued';
+  bool get isRunning => status == 'started';
+
+  static List<GatewayPendingPrompt> fromList(Object? raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw.whereType<Map>())
+        if (item case {
+          'admission_id': final String admissionId,
+          'input_id': final String inputId,
+          'text': final String text,
+          'status': final String status,
+        } when item['display_kind'] != 'hidden' && item['steering'] != true)
+          GatewayPendingPrompt(
+            admissionId: admissionId,
+            inputId: inputId,
+            text: text,
+            status: status,
+            executionGeneration: switch (item['execution_generation']) {
+              final int generation => generation,
+              _ => null,
+            },
+          ),
+    ];
+  }
 }
 
 /// The frame was handed to the socket but no authoritative reply arrived.

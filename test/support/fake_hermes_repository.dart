@@ -502,6 +502,9 @@ class FakeHermesRepository implements HermesRepository {
   Future<Run> stopRun(String runId) async =>
       Run(runId: runId, status: RunStatus.stopping);
 
+  @override
+  Future<bool> steerRun(String runId, String text) async => true;
+
   List<CronJob> rotinas = [];
   final List<String> acoesEmRotinas = [];
   Object? falhaEmRotinas;

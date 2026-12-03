@@ -14,7 +14,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$ChatState {
 
- List<ChatMessage> get messages; String get title; bool get streaming; String get modelId; String? get modelProvider; ReasoningConfig get reasoning; String get instructions; String? get sessionId; String? get runId;/// A rota já abriu, mas histórico e eventual turno ativo ainda estão sendo
+ List<ChatMessage> get messages; String get title; bool get streaming; String get modelId; String? get modelProvider; ReasoningConfig get reasoning; String get instructions; String? get sessionId; String? get runId; List<GatewayPendingPrompt> get pendingGatewayPrompts;/// A rota já abriu, mas histórico e eventual turno ativo ainda estão sendo
 /// reconciliados. Nunca deve bloquear a navegação na lista.
  bool get openingConversation; HermesFailure? get conversationLoadFailure;/// Aprovação de ferramenta esperando gesto explícito.
 ///
@@ -35,16 +35,16 @@ $ChatStateCopyWith<ChatState> get copyWith => _$ChatStateCopyWithImpl<ChatState>
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ChatState&&const DeepCollectionEquality().equals(other.messages, messages)&&(identical(other.title, title) || other.title == title)&&(identical(other.streaming, streaming) || other.streaming == streaming)&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.modelProvider, modelProvider) || other.modelProvider == modelProvider)&&(identical(other.reasoning, reasoning) || other.reasoning == reasoning)&&(identical(other.instructions, instructions) || other.instructions == instructions)&&(identical(other.sessionId, sessionId) || other.sessionId == sessionId)&&(identical(other.runId, runId) || other.runId == runId)&&(identical(other.openingConversation, openingConversation) || other.openingConversation == openingConversation)&&(identical(other.conversationLoadFailure, conversationLoadFailure) || other.conversationLoadFailure == conversationLoadFailure)&&(identical(other.pendingApproval, pendingApproval) || other.pendingApproval == pendingApproval)&&(identical(other.approvalError, approvalError) || other.approvalError == approvalError)&&(identical(other.pendingClarification, pendingClarification) || other.pendingClarification == pendingClarification)&&(identical(other.clarificationError, clarificationError) || other.clarificationError == clarificationError));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ChatState&&const DeepCollectionEquality().equals(other.messages, messages)&&(identical(other.title, title) || other.title == title)&&(identical(other.streaming, streaming) || other.streaming == streaming)&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.modelProvider, modelProvider) || other.modelProvider == modelProvider)&&(identical(other.reasoning, reasoning) || other.reasoning == reasoning)&&(identical(other.instructions, instructions) || other.instructions == instructions)&&(identical(other.sessionId, sessionId) || other.sessionId == sessionId)&&(identical(other.runId, runId) || other.runId == runId)&&const DeepCollectionEquality().equals(other.pendingGatewayPrompts, pendingGatewayPrompts)&&(identical(other.openingConversation, openingConversation) || other.openingConversation == openingConversation)&&(identical(other.conversationLoadFailure, conversationLoadFailure) || other.conversationLoadFailure == conversationLoadFailure)&&(identical(other.pendingApproval, pendingApproval) || other.pendingApproval == pendingApproval)&&(identical(other.approvalError, approvalError) || other.approvalError == approvalError)&&(identical(other.pendingClarification, pendingClarification) || other.pendingClarification == pendingClarification)&&(identical(other.clarificationError, clarificationError) || other.clarificationError == clarificationError));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(messages),title,streaming,modelId,modelProvider,reasoning,instructions,sessionId,runId,openingConversation,conversationLoadFailure,pendingApproval,approvalError,pendingClarification,clarificationError);
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(messages),title,streaming,modelId,modelProvider,reasoning,instructions,sessionId,runId,const DeepCollectionEquality().hash(pendingGatewayPrompts),openingConversation,conversationLoadFailure,pendingApproval,approvalError,pendingClarification,clarificationError);
 
 @override
 String toString() {
-  return 'ChatState(messages: $messages, title: $title, streaming: $streaming, modelId: $modelId, modelProvider: $modelProvider, reasoning: $reasoning, instructions: $instructions, sessionId: $sessionId, runId: $runId, openingConversation: $openingConversation, conversationLoadFailure: $conversationLoadFailure, pendingApproval: $pendingApproval, approvalError: $approvalError, pendingClarification: $pendingClarification, clarificationError: $clarificationError)';
+  return 'ChatState(messages: $messages, title: $title, streaming: $streaming, modelId: $modelId, modelProvider: $modelProvider, reasoning: $reasoning, instructions: $instructions, sessionId: $sessionId, runId: $runId, pendingGatewayPrompts: $pendingGatewayPrompts, openingConversation: $openingConversation, conversationLoadFailure: $conversationLoadFailure, pendingApproval: $pendingApproval, approvalError: $approvalError, pendingClarification: $pendingClarification, clarificationError: $clarificationError)';
 }
 
 
@@ -55,7 +55,7 @@ abstract mixin class $ChatStateCopyWith<$Res>  {
   factory $ChatStateCopyWith(ChatState value, $Res Function(ChatState) _then) = _$ChatStateCopyWithImpl;
 @useResult
 $Res call({
- List<ChatMessage> messages, String title, bool streaming, String modelId, String? modelProvider, ReasoningConfig reasoning, String instructions, String? sessionId, String? runId, bool openingConversation, HermesFailure? conversationLoadFailure, ApprovalRequest? pendingApproval, String? approvalError, ClarifyRequest? pendingClarification, String? clarificationError
+ List<ChatMessage> messages, String title, bool streaming, String modelId, String? modelProvider, ReasoningConfig reasoning, String instructions, String? sessionId, String? runId, List<GatewayPendingPrompt> pendingGatewayPrompts, bool openingConversation, HermesFailure? conversationLoadFailure, ApprovalRequest? pendingApproval, String? approvalError, ClarifyRequest? pendingClarification, String? clarificationError
 });
 
 
@@ -72,7 +72,7 @@ class _$ChatStateCopyWithImpl<$Res>
 
 /// Create a copy of ChatState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? messages = null,Object? title = null,Object? streaming = null,Object? modelId = null,Object? modelProvider = freezed,Object? reasoning = null,Object? instructions = null,Object? sessionId = freezed,Object? runId = freezed,Object? openingConversation = null,Object? conversationLoadFailure = freezed,Object? pendingApproval = freezed,Object? approvalError = freezed,Object? pendingClarification = freezed,Object? clarificationError = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? messages = null,Object? title = null,Object? streaming = null,Object? modelId = null,Object? modelProvider = freezed,Object? reasoning = null,Object? instructions = null,Object? sessionId = freezed,Object? runId = freezed,Object? pendingGatewayPrompts = null,Object? openingConversation = null,Object? conversationLoadFailure = freezed,Object? pendingApproval = freezed,Object? approvalError = freezed,Object? pendingClarification = freezed,Object? clarificationError = freezed,}) {
   return _then(_self.copyWith(
 messages: null == messages ? _self.messages : messages // ignore: cast_nullable_to_non_nullable
 as List<ChatMessage>,title: null == title ? _self.title : title // ignore: cast_nullable_to_non_nullable
@@ -83,7 +83,8 @@ as String?,reasoning: null == reasoning ? _self.reasoning : reasoning // ignore:
 as ReasoningConfig,instructions: null == instructions ? _self.instructions : instructions // ignore: cast_nullable_to_non_nullable
 as String,sessionId: freezed == sessionId ? _self.sessionId : sessionId // ignore: cast_nullable_to_non_nullable
 as String?,runId: freezed == runId ? _self.runId : runId // ignore: cast_nullable_to_non_nullable
-as String?,openingConversation: null == openingConversation ? _self.openingConversation : openingConversation // ignore: cast_nullable_to_non_nullable
+as String?,pendingGatewayPrompts: null == pendingGatewayPrompts ? _self.pendingGatewayPrompts : pendingGatewayPrompts // ignore: cast_nullable_to_non_nullable
+as List<GatewayPendingPrompt>,openingConversation: null == openingConversation ? _self.openingConversation : openingConversation // ignore: cast_nullable_to_non_nullable
 as bool,conversationLoadFailure: freezed == conversationLoadFailure ? _self.conversationLoadFailure : conversationLoadFailure // ignore: cast_nullable_to_non_nullable
 as HermesFailure?,pendingApproval: freezed == pendingApproval ? _self.pendingApproval : pendingApproval // ignore: cast_nullable_to_non_nullable
 as ApprovalRequest?,approvalError: freezed == approvalError ? _self.approvalError : approvalError // ignore: cast_nullable_to_non_nullable
@@ -183,10 +184,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( List<ChatMessage> messages,  String title,  bool streaming,  String modelId,  String? modelProvider,  ReasoningConfig reasoning,  String instructions,  String? sessionId,  String? runId,  bool openingConversation,  HermesFailure? conversationLoadFailure,  ApprovalRequest? pendingApproval,  String? approvalError,  ClarifyRequest? pendingClarification,  String? clarificationError)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( List<ChatMessage> messages,  String title,  bool streaming,  String modelId,  String? modelProvider,  ReasoningConfig reasoning,  String instructions,  String? sessionId,  String? runId,  List<GatewayPendingPrompt> pendingGatewayPrompts,  bool openingConversation,  HermesFailure? conversationLoadFailure,  ApprovalRequest? pendingApproval,  String? approvalError,  ClarifyRequest? pendingClarification,  String? clarificationError)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ChatState() when $default != null:
-return $default(_that.messages,_that.title,_that.streaming,_that.modelId,_that.modelProvider,_that.reasoning,_that.instructions,_that.sessionId,_that.runId,_that.openingConversation,_that.conversationLoadFailure,_that.pendingApproval,_that.approvalError,_that.pendingClarification,_that.clarificationError);case _:
+return $default(_that.messages,_that.title,_that.streaming,_that.modelId,_that.modelProvider,_that.reasoning,_that.instructions,_that.sessionId,_that.runId,_that.pendingGatewayPrompts,_that.openingConversation,_that.conversationLoadFailure,_that.pendingApproval,_that.approvalError,_that.pendingClarification,_that.clarificationError);case _:
   return orElse();
 
 }
@@ -204,10 +205,10 @@ return $default(_that.messages,_that.title,_that.streaming,_that.modelId,_that.m
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( List<ChatMessage> messages,  String title,  bool streaming,  String modelId,  String? modelProvider,  ReasoningConfig reasoning,  String instructions,  String? sessionId,  String? runId,  bool openingConversation,  HermesFailure? conversationLoadFailure,  ApprovalRequest? pendingApproval,  String? approvalError,  ClarifyRequest? pendingClarification,  String? clarificationError)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( List<ChatMessage> messages,  String title,  bool streaming,  String modelId,  String? modelProvider,  ReasoningConfig reasoning,  String instructions,  String? sessionId,  String? runId,  List<GatewayPendingPrompt> pendingGatewayPrompts,  bool openingConversation,  HermesFailure? conversationLoadFailure,  ApprovalRequest? pendingApproval,  String? approvalError,  ClarifyRequest? pendingClarification,  String? clarificationError)  $default,) {final _that = this;
 switch (_that) {
 case _ChatState():
-return $default(_that.messages,_that.title,_that.streaming,_that.modelId,_that.modelProvider,_that.reasoning,_that.instructions,_that.sessionId,_that.runId,_that.openingConversation,_that.conversationLoadFailure,_that.pendingApproval,_that.approvalError,_that.pendingClarification,_that.clarificationError);case _:
+return $default(_that.messages,_that.title,_that.streaming,_that.modelId,_that.modelProvider,_that.reasoning,_that.instructions,_that.sessionId,_that.runId,_that.pendingGatewayPrompts,_that.openingConversation,_that.conversationLoadFailure,_that.pendingApproval,_that.approvalError,_that.pendingClarification,_that.clarificationError);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -224,10 +225,10 @@ return $default(_that.messages,_that.title,_that.streaming,_that.modelId,_that.m
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( List<ChatMessage> messages,  String title,  bool streaming,  String modelId,  String? modelProvider,  ReasoningConfig reasoning,  String instructions,  String? sessionId,  String? runId,  bool openingConversation,  HermesFailure? conversationLoadFailure,  ApprovalRequest? pendingApproval,  String? approvalError,  ClarifyRequest? pendingClarification,  String? clarificationError)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( List<ChatMessage> messages,  String title,  bool streaming,  String modelId,  String? modelProvider,  ReasoningConfig reasoning,  String instructions,  String? sessionId,  String? runId,  List<GatewayPendingPrompt> pendingGatewayPrompts,  bool openingConversation,  HermesFailure? conversationLoadFailure,  ApprovalRequest? pendingApproval,  String? approvalError,  ClarifyRequest? pendingClarification,  String? clarificationError)?  $default,) {final _that = this;
 switch (_that) {
 case _ChatState() when $default != null:
-return $default(_that.messages,_that.title,_that.streaming,_that.modelId,_that.modelProvider,_that.reasoning,_that.instructions,_that.sessionId,_that.runId,_that.openingConversation,_that.conversationLoadFailure,_that.pendingApproval,_that.approvalError,_that.pendingClarification,_that.clarificationError);case _:
+return $default(_that.messages,_that.title,_that.streaming,_that.modelId,_that.modelProvider,_that.reasoning,_that.instructions,_that.sessionId,_that.runId,_that.pendingGatewayPrompts,_that.openingConversation,_that.conversationLoadFailure,_that.pendingApproval,_that.approvalError,_that.pendingClarification,_that.clarificationError);case _:
   return null;
 
 }
@@ -239,7 +240,7 @@ return $default(_that.messages,_that.title,_that.streaming,_that.modelId,_that.m
 
 
 class _ChatState implements ChatState {
-  const _ChatState({final  List<ChatMessage> messages = const <ChatMessage>[], this.title = 'Nova conversa', this.streaming = false, this.modelId = '', this.modelProvider, this.reasoning = const ReasoningConfig(), this.instructions = '', this.sessionId, this.runId, this.openingConversation = false, this.conversationLoadFailure, this.pendingApproval, this.approvalError, this.pendingClarification, this.clarificationError}): _messages = messages;
+  const _ChatState({final  List<ChatMessage> messages = const <ChatMessage>[], this.title = 'Nova conversa', this.streaming = false, this.modelId = '', this.modelProvider, this.reasoning = const ReasoningConfig(), this.instructions = '', this.sessionId, this.runId, final  List<GatewayPendingPrompt> pendingGatewayPrompts = const <GatewayPendingPrompt>[], this.openingConversation = false, this.conversationLoadFailure, this.pendingApproval, this.approvalError, this.pendingClarification, this.clarificationError}): _messages = messages,_pendingGatewayPrompts = pendingGatewayPrompts;
   
 
  final  List<ChatMessage> _messages;
@@ -257,6 +258,13 @@ class _ChatState implements ChatState {
 @override@JsonKey() final  String instructions;
 @override final  String? sessionId;
 @override final  String? runId;
+ final  List<GatewayPendingPrompt> _pendingGatewayPrompts;
+@override@JsonKey() List<GatewayPendingPrompt> get pendingGatewayPrompts {
+  if (_pendingGatewayPrompts is EqualUnmodifiableListView) return _pendingGatewayPrompts;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_pendingGatewayPrompts);
+}
+
 /// A rota já abriu, mas histórico e eventual turno ativo ainda estão sendo
 /// reconciliados. Nunca deve bloquear a navegação na lista.
 @override@JsonKey() final  bool openingConversation;
@@ -284,16 +292,16 @@ _$ChatStateCopyWith<_ChatState> get copyWith => __$ChatStateCopyWithImpl<_ChatSt
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ChatState&&const DeepCollectionEquality().equals(other._messages, _messages)&&(identical(other.title, title) || other.title == title)&&(identical(other.streaming, streaming) || other.streaming == streaming)&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.modelProvider, modelProvider) || other.modelProvider == modelProvider)&&(identical(other.reasoning, reasoning) || other.reasoning == reasoning)&&(identical(other.instructions, instructions) || other.instructions == instructions)&&(identical(other.sessionId, sessionId) || other.sessionId == sessionId)&&(identical(other.runId, runId) || other.runId == runId)&&(identical(other.openingConversation, openingConversation) || other.openingConversation == openingConversation)&&(identical(other.conversationLoadFailure, conversationLoadFailure) || other.conversationLoadFailure == conversationLoadFailure)&&(identical(other.pendingApproval, pendingApproval) || other.pendingApproval == pendingApproval)&&(identical(other.approvalError, approvalError) || other.approvalError == approvalError)&&(identical(other.pendingClarification, pendingClarification) || other.pendingClarification == pendingClarification)&&(identical(other.clarificationError, clarificationError) || other.clarificationError == clarificationError));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ChatState&&const DeepCollectionEquality().equals(other._messages, _messages)&&(identical(other.title, title) || other.title == title)&&(identical(other.streaming, streaming) || other.streaming == streaming)&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.modelProvider, modelProvider) || other.modelProvider == modelProvider)&&(identical(other.reasoning, reasoning) || other.reasoning == reasoning)&&(identical(other.instructions, instructions) || other.instructions == instructions)&&(identical(other.sessionId, sessionId) || other.sessionId == sessionId)&&(identical(other.runId, runId) || other.runId == runId)&&const DeepCollectionEquality().equals(other._pendingGatewayPrompts, _pendingGatewayPrompts)&&(identical(other.openingConversation, openingConversation) || other.openingConversation == openingConversation)&&(identical(other.conversationLoadFailure, conversationLoadFailure) || other.conversationLoadFailure == conversationLoadFailure)&&(identical(other.pendingApproval, pendingApproval) || other.pendingApproval == pendingApproval)&&(identical(other.approvalError, approvalError) || other.approvalError == approvalError)&&(identical(other.pendingClarification, pendingClarification) || other.pendingClarification == pendingClarification)&&(identical(other.clarificationError, clarificationError) || other.clarificationError == clarificationError));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_messages),title,streaming,modelId,modelProvider,reasoning,instructions,sessionId,runId,openingConversation,conversationLoadFailure,pendingApproval,approvalError,pendingClarification,clarificationError);
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_messages),title,streaming,modelId,modelProvider,reasoning,instructions,sessionId,runId,const DeepCollectionEquality().hash(_pendingGatewayPrompts),openingConversation,conversationLoadFailure,pendingApproval,approvalError,pendingClarification,clarificationError);
 
 @override
 String toString() {
-  return 'ChatState(messages: $messages, title: $title, streaming: $streaming, modelId: $modelId, modelProvider: $modelProvider, reasoning: $reasoning, instructions: $instructions, sessionId: $sessionId, runId: $runId, openingConversation: $openingConversation, conversationLoadFailure: $conversationLoadFailure, pendingApproval: $pendingApproval, approvalError: $approvalError, pendingClarification: $pendingClarification, clarificationError: $clarificationError)';
+  return 'ChatState(messages: $messages, title: $title, streaming: $streaming, modelId: $modelId, modelProvider: $modelProvider, reasoning: $reasoning, instructions: $instructions, sessionId: $sessionId, runId: $runId, pendingGatewayPrompts: $pendingGatewayPrompts, openingConversation: $openingConversation, conversationLoadFailure: $conversationLoadFailure, pendingApproval: $pendingApproval, approvalError: $approvalError, pendingClarification: $pendingClarification, clarificationError: $clarificationError)';
 }
 
 
@@ -304,7 +312,7 @@ abstract mixin class _$ChatStateCopyWith<$Res> implements $ChatStateCopyWith<$Re
   factory _$ChatStateCopyWith(_ChatState value, $Res Function(_ChatState) _then) = __$ChatStateCopyWithImpl;
 @override @useResult
 $Res call({
- List<ChatMessage> messages, String title, bool streaming, String modelId, String? modelProvider, ReasoningConfig reasoning, String instructions, String? sessionId, String? runId, bool openingConversation, HermesFailure? conversationLoadFailure, ApprovalRequest? pendingApproval, String? approvalError, ClarifyRequest? pendingClarification, String? clarificationError
+ List<ChatMessage> messages, String title, bool streaming, String modelId, String? modelProvider, ReasoningConfig reasoning, String instructions, String? sessionId, String? runId, List<GatewayPendingPrompt> pendingGatewayPrompts, bool openingConversation, HermesFailure? conversationLoadFailure, ApprovalRequest? pendingApproval, String? approvalError, ClarifyRequest? pendingClarification, String? clarificationError
 });
 
 
@@ -321,7 +329,7 @@ class __$ChatStateCopyWithImpl<$Res>
 
 /// Create a copy of ChatState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? messages = null,Object? title = null,Object? streaming = null,Object? modelId = null,Object? modelProvider = freezed,Object? reasoning = null,Object? instructions = null,Object? sessionId = freezed,Object? runId = freezed,Object? openingConversation = null,Object? conversationLoadFailure = freezed,Object? pendingApproval = freezed,Object? approvalError = freezed,Object? pendingClarification = freezed,Object? clarificationError = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? messages = null,Object? title = null,Object? streaming = null,Object? modelId = null,Object? modelProvider = freezed,Object? reasoning = null,Object? instructions = null,Object? sessionId = freezed,Object? runId = freezed,Object? pendingGatewayPrompts = null,Object? openingConversation = null,Object? conversationLoadFailure = freezed,Object? pendingApproval = freezed,Object? approvalError = freezed,Object? pendingClarification = freezed,Object? clarificationError = freezed,}) {
   return _then(_ChatState(
 messages: null == messages ? _self._messages : messages // ignore: cast_nullable_to_non_nullable
 as List<ChatMessage>,title: null == title ? _self.title : title // ignore: cast_nullable_to_non_nullable
@@ -332,7 +340,8 @@ as String?,reasoning: null == reasoning ? _self.reasoning : reasoning // ignore:
 as ReasoningConfig,instructions: null == instructions ? _self.instructions : instructions // ignore: cast_nullable_to_non_nullable
 as String,sessionId: freezed == sessionId ? _self.sessionId : sessionId // ignore: cast_nullable_to_non_nullable
 as String?,runId: freezed == runId ? _self.runId : runId // ignore: cast_nullable_to_non_nullable
-as String?,openingConversation: null == openingConversation ? _self.openingConversation : openingConversation // ignore: cast_nullable_to_non_nullable
+as String?,pendingGatewayPrompts: null == pendingGatewayPrompts ? _self._pendingGatewayPrompts : pendingGatewayPrompts // ignore: cast_nullable_to_non_nullable
+as List<GatewayPendingPrompt>,openingConversation: null == openingConversation ? _self.openingConversation : openingConversation // ignore: cast_nullable_to_non_nullable
 as bool,conversationLoadFailure: freezed == conversationLoadFailure ? _self.conversationLoadFailure : conversationLoadFailure // ignore: cast_nullable_to_non_nullable
 as HermesFailure?,pendingApproval: freezed == pendingApproval ? _self.pendingApproval : pendingApproval // ignore: cast_nullable_to_non_nullable
 as ApprovalRequest?,approvalError: freezed == approvalError ? _self.approvalError : approvalError // ignore: cast_nullable_to_non_nullable

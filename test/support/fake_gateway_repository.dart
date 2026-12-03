@@ -433,11 +433,16 @@ class FakeGatewayLiveTurn implements GatewayLiveTurn {
     this.cursor,
     this.recoveryMode = GatewayRecoveryMode.snapshot,
     this.submitError,
+    this.canEnqueue = false,
+    this.pendingPrompts = const [],
   });
 
   final _events = StreamController<RunEvent>.broadcast(sync: true);
   final List<String> submitted = [];
   final List<String> steered = [];
+  final enqueued = <({String text, String inputId})>[];
+  Future<GatewayPromptReceipt> Function(String, String)? enqueueHandler;
+  final followedAdmissions = <String>[];
   final List<ApprovalChoice> approvals = [];
   final List<({String requestId, String? questionId, Object answer})>
   clarifications = [];
@@ -475,6 +480,12 @@ class FakeGatewayLiveTurn implements GatewayLiveTurn {
   final GatewayRecoveryMode recoveryMode;
 
   @override
+  final bool canEnqueue;
+
+  @override
+  final List<GatewayPendingPrompt> pendingPrompts;
+
+  @override
   Stream<RunEvent> get events => _events.stream;
 
   void add(RunEvent event) => _events.add(event);
@@ -489,6 +500,21 @@ class FakeGatewayLiveTurn implements GatewayLiveTurn {
     if (error != null) throw error;
     submitted.add(text);
     return const GatewayPromptReceipt();
+  }
+
+  @override
+  Future<GatewayPromptReceipt> enqueue(
+    String text, {
+    required String inputId,
+  }) async {
+    enqueued.add((text: text, inputId: inputId));
+    return await enqueueHandler?.call(text, inputId) ??
+        GatewayPromptReceipt(status: 'queued', admissionId: inputId);
+  }
+
+  @override
+  void followAdmission(String admissionId, int? generation) {
+    followedAdmissions.add(admissionId);
   }
 
   @override

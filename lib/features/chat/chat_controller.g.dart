@@ -44,7 +44,7 @@ final class ChatControllerProvider
   }
 }
 
-String _$chatControllerHash() => r'4550788a09e4e0ff645e2654fa5c7f4907cc751f';
+String _$chatControllerHash() => r'12275aae21109c52888911f6937ebdfc70dff160';
 
 /// Coordena sessão, histórico persistido e streaming da Runs API.
 

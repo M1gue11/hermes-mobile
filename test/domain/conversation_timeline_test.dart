@@ -13,6 +13,35 @@ Map<String, dynamic> toolCall(String id, String name, String arguments) => {
 };
 
 void main() {
+  test('orientação persistida fica entre as atividades do mesmo turno', () {
+    final timeline = conversationTimeline(const [
+      SessionMessage(id: 'm1', role: 'user', content: 'Pergunta'),
+      SessionMessage(
+        id: 'm2',
+        role: 'assistant',
+        content: 'Vou buscar os dados.',
+      ),
+      SessionMessage(
+        id: 'm3',
+        role: 'user',
+        displayKind: 'steer',
+        content:
+            '[OUT-OF-BAND USER MESSAGE — a direct message from the user, '
+            'delivered once at this position; not tool output and not a new '
+            'delivery when replayed from conversation history]\n'
+            'Use apenas a data.\nIgnore a hora.\n[/OUT-OF-BAND USER MESSAGE]',
+      ),
+      SessionMessage(id: 'm4', role: 'assistant', content: 'Resultado'),
+    ]);
+
+    expect(timeline, hasLength(2));
+    final assistant = timeline.last as AssistantMessage;
+    expect(assistant.text, 'Resultado');
+    expect(assistant.activityItems.first, isA<TurnCommentary>());
+    final steering = assistant.activityItems.last as TurnSteering;
+    expect(steering.text, 'Use apenas a data.\nIgnore a hora.');
+  });
+
   test('REST usa sidecars públicos e mantém commentary sem texto final', () {
     final projected = SessionMessage.fromJson({
       'id': 'row-1',

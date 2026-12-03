@@ -1975,6 +1975,12 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
   String get turnId => 'gateway:$liveSessionId';
 
   @override
+  bool get canEnqueue => _client.sessionAuthority;
+
+  @override
+  List<GatewayPendingPrompt> get pendingPrompts => _client.pendingPrompts;
+
+  @override
   Future<GatewayCommandCatalog> commandCatalog() async =>
       GatewayCommandCatalog.fromJson(
         await _client.call('commands.catalog', {'session_id': liveSessionId}),
@@ -2042,31 +2048,72 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
 
   @override
   Future<GatewayPromptReceipt> submit(String text) async {
+    _submitted = true;
+    _admissionId = null;
+    _admissionGeneration = null;
+    return _submitPrompt(
+      text,
+      inputId: _client.sessionAuthority
+          ? DashboardGatewayRepository._newRequestId()
+          : null,
+      follow: true,
+    );
+  }
+
+  @override
+  Future<GatewayPromptReceipt> enqueue(String text, {required String inputId}) {
+    if (!canEnqueue) {
+      throw const GatewayOperationException(
+        'Este gateway não oferece fila de mensagens.',
+      );
+    }
+    return _submitPrompt(text, inputId: inputId, queued: true);
+  }
+
+  @override
+  void followAdmission(String admissionId, int? generation) {
+    _submitted = true;
+    _admissionId = admissionId;
+    _admissionGeneration = generation;
+  }
+
+  Future<GatewayPromptReceipt> _submitPrompt(
+    String text, {
+    String? inputId,
+    bool queued = false,
+    bool follow = false,
+  }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) {
       throw const GatewayOperationException('A mensagem não pode estar vazia.');
     }
-    _submitted = true;
-    _admissionId = null;
-    _admissionGeneration = null;
     try {
       final result = await _client.call('prompt.submit', {
         'session_id': liveSessionId,
         'text': trimmed,
-        if (_client.sessionAuthority)
-          'input_id': DashboardGatewayRepository._newRequestId(),
+        'input_id': ?inputId,
+        if (queued) 'queued': true,
       });
-      _admissionId = DashboardGatewayRepository._optionalText(
+      final admissionId = DashboardGatewayRepository._optionalText(
         result['admission_id'],
       );
-      _admissionGeneration = switch (result['execution_generation']) {
-        final int generation => generation,
-        _ => null,
-      };
+      if (follow && _admissionId == null && admissionId != null) {
+        followAdmission(admissionId, switch (result['execution_generation']) {
+          final int generation => generation,
+          _ => null,
+        });
+      }
+      if (queued && admissionId == null && result['voice_stopped'] != true) {
+        throw const GatewaySubmissionUncertain();
+      }
       return GatewayPromptReceipt(
-        status: result['status'] is String
+        status: result['voice_stopped'] == true
+            ? 'voice_stopped'
+            : result['status'] is String
             ? result['status'] as String
             : 'streaming',
+        admissionId: admissionId,
+        outcome: DashboardGatewayRepository._optionalText(result['outcome']),
         userRowId: result['user_row_id'] is int
             ? result['user_row_id'] as int
             : null,
@@ -2089,19 +2136,41 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
         'A orientação não pode estar vazia.',
       );
     }
-    final result = await _client.call('session.steer', {
+    final params = {
       'session_id': liveSessionId,
       'text': trimmed,
       if (_client.sessionAuthority)
         'execution_generation': _requireTurnGeneration('session.steer'),
-    });
-    if (result['status'] == 'rejected') {
+    };
+    Map<String, dynamic> result;
+    try {
+      result = await _client.call('session.steer', params);
+    } on GatewayRequestNotSent {
+      rethrow;
+    } on GatewayOperationException catch (error) {
+      if (error.code != null) rethrow;
+      throw _uncertainSteer;
+    } on TimeoutException {
+      throw _uncertainSteer;
+    }
+    if (result['voice_stopped'] == true) {
+      throw const GatewayOperationException(
+        'O Hermes encerrou a conversa por voz.',
+        method: 'session.steer',
+      );
+    }
+    if (result['status'] != 'queued') {
       throw const GatewayOperationException(
         'A execução atual não aceitou a orientação.',
         method: 'session.steer',
       );
     }
   }
+
+  static const _uncertainSteer = GatewayOperationException(
+    'O gateway não confirmou a orientação. Confira a resposta antes de tentar novamente.',
+    method: 'session.steer',
+  );
 
   @override
   Future<void> interrupt() async {
@@ -2288,6 +2357,7 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
       ...frame.payload,
       if (frame.executionGeneration != null)
         'execution_generation': frame.executionGeneration,
+      if (frame.admissionId != null) 'admission_id': frame.admissionId,
       if (frame.sessionId != null && frame.sessionId!.isNotEmpty)
         'session_id': frame.sessionId,
     };
@@ -2300,6 +2370,7 @@ final class _DashboardLiveTurn implements GatewayLiveTurn {
       case 'gateway.ready':
         break;
       case 'message.start':
+        if (frame.admissionId != null) yield RunEvent.unknown(type, payload);
         yield const RunEvent.status(RunStatus.running);
       case 'message.delta':
         final text = _rawEventText(payload);
@@ -2548,6 +2619,7 @@ final class _GatewaySocketClient {
   /// `gateway.ready.session_authority`: o Dashboard é servido pelo listener do
   /// próprio gateway, que atende `session.*` e `prompt.*` com regras próprias.
   bool sessionAuthority = false;
+  List<GatewayPendingPrompt> pendingPrompts = const [];
   int _lastSeenSeq = 0;
   bool _declinesNotShown = false;
   Future<void>? _capabilities;
@@ -2684,6 +2756,7 @@ final class _GatewaySocketClient {
       _lastSeenSeq = 0;
     }
     if (sessionAuthority) {
+      pendingPrompts = GatewayPendingPrompt.fromList(snapshot['pending']);
       // Na Webapp, a época da conversa vem do resume. A do handshake é global.
       final replayEpoch = snapshot['replay_epoch'];
       if (replayEpoch is String && replayEpoch.isNotEmpty) {

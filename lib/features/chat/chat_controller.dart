@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -59,6 +60,9 @@ class ChatController extends _$ChatController {
   final _gatewayCursors = <String, GatewayReplayCursor>{};
   GatewayLiveTurn? _reconcilingGatewayTurn;
   final _uncertainSubmissions = <String>{};
+  final _busySends = <String>{};
+  final _queueAttempts = <String, ({String text, String inputId})>{};
+  final _observedQueueInputs = <String>{};
   final Stopwatch _reasonWatch = Stopwatch();
   Future<void> _activeRunWrites = Future<void>.value();
   int _epoch = 0;
@@ -125,6 +129,9 @@ class ChatController extends _$ChatController {
     }
     if (!_canListen(epoch, generation)) return;
     if (active == null) {
+      if (await _resumeUntrackedGatewayTurn(sessionId, epoch, generation)) {
+        return;
+      }
       await _refreshIdleConversation(sessionId, epoch, generation);
       return;
     }
@@ -183,12 +190,12 @@ class ChatController extends _$ChatController {
     }
     if (!quiet()) return;
 
-    final remoteUsers = persisted.where((m) => m.role == 'user').length;
+    final timeline = conversationTimeline(persisted, model: state.modelId);
+    final remoteUsers = timeline.whereType<UserMessage>().length;
     final localUsers = state.messages.whereType<UserMessage>().length;
     // Um envio que falhou só existe aqui; trocar a timeline o apagaria.
     if (remoteUsers < localUsers) return;
 
-    final timeline = conversationTimeline(persisted, model: state.modelId);
     final current = state.messages;
     String? lastReply(List<ChatMessage> messages) =>
         messages.whereType<AssistantMessage>().lastOrNull?.text;
@@ -434,6 +441,12 @@ class ChatController extends _$ChatController {
         // Se a leitura local falhou, preserva a tentativa original: ela pode
         // ter sido apenas transitória e ainda há uma run para reconectar.
         await _resumeActiveRun(sessionId, epoch);
+      } else {
+        await _resumeUntrackedGatewayTurn(
+          sessionId,
+          epoch,
+          _listenerGeneration,
+        );
       }
     } catch (error) {
       if (epoch != _epoch) return;
@@ -460,6 +473,7 @@ class ChatController extends _$ChatController {
     final text = raw.trim();
     if (text.isEmpty ||
         state.streaming ||
+        state.pendingGatewayPrompts.any((prompt) => prompt.isQueued) ||
         state.openingConversation ||
         state.conversationLoadFailure != null ||
         state.sessionId == null) {
@@ -595,6 +609,150 @@ class ChatController extends _$ChatController {
       return false;
     }
   }
+
+  String? get activeAssistantId => state.streaming
+      ? state.messages.whereType<AssistantMessage>().lastOrNull?.id
+      : null;
+
+  bool get canSteer {
+    final runId = state.runId;
+    if (!state.streaming || runId == null) return false;
+    if (isGatewayTurnId(runId)) return _gatewayTurn?.turnId == runId;
+    return ref
+            .read(bootStateProvider)
+            .asData
+            ?.value
+            .capabilities
+            .features
+            .runSteer ==
+        true;
+  }
+
+  bool get canEnqueue =>
+      canSteer &&
+      isGatewayTurnId(state.runId) &&
+      _gatewayTurn?.canEnqueue == true;
+
+  Future<String?> sendDuringTurn(
+    String raw, {
+    required String sessionId,
+    required String? assistantId,
+    required bool enqueue,
+  }) async {
+    final text = raw.trim();
+    final runId = state.runId;
+    final turn = isGatewayTurnId(runId) ? _gatewayTurn : null;
+    if (runId == null ||
+        !canSteer ||
+        sessionId != state.sessionId ||
+        assistantId == null ||
+        assistantId != activeAssistantId ||
+        state.pendingApproval != null ||
+        state.pendingClarification != null) {
+      return 'A execução mudou. Confira a conversa antes de enviar.';
+    }
+    if (text.isEmpty) return 'Digite uma mensagem.';
+    if (enqueue && turn?.canEnqueue != true) {
+      return 'Este gateway não oferece fila de mensagens.';
+    }
+    if (!_busySends.add(sessionId)) return 'Aguarde a confirmação do envio.';
+
+    String? inputId;
+    if (enqueue) {
+      final attempt = _queueAttempts[sessionId];
+      inputId = attempt?.text == text
+          ? attempt!.inputId
+          : 'mobile-${_uid()}-${Random.secure().nextInt(1 << 32)}';
+      _queueAttempts[sessionId] = (text: text, inputId: inputId);
+    }
+    try {
+      if (inputId == null) {
+        if (turn != null) {
+          await turn.steer(text);
+        } else if (!await _repo.steerRun(runId, text)) {
+          return 'O Hermes não confirmou a orientação. Confira a resposta antes de tentar novamente.';
+        }
+        if (state.sessionId == sessionId) {
+          _patch(
+            assistantId,
+            (message) => message.copyWith(
+              activityItems: [
+                ...message.activityItems,
+                TurnActivity.steering(
+                  id: _nextTurnEventId(assistantId),
+                  text: text,
+                ),
+              ],
+            ),
+          );
+        }
+        return null;
+      }
+      final receipt = await turn!.enqueue(text, inputId: inputId);
+      _queueAttempts.remove(sessionId);
+      switch (receipt.status) {
+        case 'queued':
+          final admissionId = receipt.admissionId;
+          if (identical(_gatewayTurn, turn) &&
+              !_observedQueueInputs.contains(inputId) &&
+              admissionId != null) {
+            _projectGatewayQueue(sessionId, [
+              ...state.pendingGatewayPrompts,
+              GatewayPendingPrompt(
+                admissionId: admissionId,
+                inputId: inputId,
+                text: text,
+                status: 'queued',
+              ),
+            ]);
+          }
+          return null;
+        case 'started':
+          return null;
+        case 'terminal':
+          return receipt.outcome == 'completed'
+              ? null
+              : 'O Hermes encerrou a mensagem da fila. Confira a conversa.';
+        case 'voice_stopped':
+          return 'O Hermes encerrou a conversa por voz.';
+        default:
+          return 'O Hermes não confirmou o estado da mensagem na fila.';
+      }
+    } on GatewaySubmissionUncertain {
+      if (_observedQueueInputs.contains(inputId)) {
+        _queueAttempts.remove(sessionId);
+        return null;
+      }
+      return 'A confirmação da fila não chegou. Confira a conversa antes de enviar de novo.';
+    } catch (error) {
+      if (inputId != null && error is! GatewayRequestNotSent) {
+        _queueAttempts.remove(sessionId);
+      }
+      if (error is HermesFailure) {
+        if (error.statusCode == 409) {
+          return 'A execução atual não aceitou a orientação.';
+        }
+        if (error.kind == HermesFailureKind.tempoEsgotado) {
+          return 'O Hermes não confirmou a orientação. Confira a resposta antes de tentar novamente.';
+        }
+        return _legivel(error);
+      }
+      return _gatewayError(error);
+    } finally {
+      _observedQueueInputs.remove(inputId);
+      _busySends.remove(sessionId);
+      if (turn != null &&
+          identical(_gatewayTurn, turn) &&
+          !state.streaming &&
+          !_hasGatewayQueue) {
+        _clearActiveRun();
+      }
+    }
+  }
+
+  bool get _hasGatewayQueue =>
+      state.pendingGatewayPrompts.any((prompt) => prompt.isQueued) ||
+      _busySends.contains(state.sessionId);
 
   /// Pede interrupção sem encerrar o turno localmente. Só o servidor confirma
   /// o fim; uma recusa volta como aviso ao composer.
@@ -975,7 +1133,10 @@ class ChatController extends _$ChatController {
     _sub = null;
     if (previousSubscription != null) unawaited(previousSubscription.cancel());
     _gatewayTurn = turn;
-    state = state.copyWith(runId: turn.turnId);
+    state = state.copyWith(
+      runId: turn.turnId,
+      pendingGatewayPrompts: turn.pendingPrompts,
+    );
     _patch(
       assistantMessageId,
       (message) => message.copyWith(runId: turn.turnId),
@@ -1158,8 +1319,19 @@ class ChatController extends _$ChatController {
       return;
     }
 
-    _applyGatewaySnapshot(turn, record);
+    final resumedRecord = _queuedRecord(turn, record);
+    _applyGatewaySnapshot(turn, resumedRecord);
+    if (turn.recoveryMode == GatewayRecoveryMode.gap &&
+        _assistantIsTerminal(record.assistantMessageId) &&
+        _hasGatewayQueue) {
+      _waitForGatewayQueue(turn, record.assistantMessageId, epoch);
+      return;
+    }
     if (!turn.running && turn.recoveryMode == GatewayRecoveryMode.snapshot) {
+      if (turn.canEnqueue && _hasGatewayQueue) {
+        _waitForGatewayQueue(turn, resumedRecord.assistantMessageId, epoch);
+        return;
+      }
       turnCapture.endTurn('retomada terminal pelo snapshot');
       await turn.close();
       await _clearActiveRunFor(record.sessionId);
@@ -1169,12 +1341,124 @@ class ChatController extends _$ChatController {
     }
 
     _gatewayTurn = turn;
+    _ensureTurnBubble(resumedRecord);
+    state = state.copyWith(streaming: true, runId: turn.turnId);
+    _reasonWatch
+      ..reset()
+      ..start();
+    _listenToGateway(resumedRecord.assistantMessageId, turn, epoch);
+    if (resumedRecord != record) {
+      await _rememberActiveRun(
+        sessionId: record.sessionId,
+        runId: turn.turnId,
+        assistantMessageId: resumedRecord.assistantMessageId,
+        startedAt: resumedRecord.startedAt,
+        model: record.model,
+        transport: ActiveTurnTransport.dashboard,
+      );
+    }
+  }
+
+  Future<bool> _resumeUntrackedGatewayTurn(
+    String sessionId,
+    int epoch,
+    int generation,
+  ) async {
+    if (!_authoritySessionId.hasMatch(sessionId) ||
+        !_canListen(epoch, generation) ||
+        _gatewayTurn != null ||
+        state.streaming) {
+      return false;
+    }
+    final gateway = await _pairedGateway();
+    if (gateway == null || !_canListen(epoch, generation)) return false;
+    final GatewayLiveTurn turn;
+    try {
+      turn = await gateway.openLiveTurn(
+        storedSessionId: sessionId,
+        recover: true,
+      );
+    } catch (_) {
+      return false;
+    }
+    if (!_canListen(epoch, generation) ||
+        _gatewayTurn != null ||
+        !turn.canEnqueue ||
+        (!turn.running &&
+            !turn.pendingPrompts.any((prompt) => prompt.isQueued))) {
+      await turn.close();
+      return false;
+    }
+
+    final started = turn.pendingPrompts
+        .where((prompt) => prompt.isRunning)
+        .firstOrNull;
+    final id = started == null ? 'a${_uid()}' : 'queued-${started.admissionId}';
+    final record = ActiveRunRecord(
+      sessionId: sessionId,
+      runId: turn.turnId,
+      assistantMessageId: id,
+      startedAt: DateTime.now(),
+      model: state.modelId,
+      transport: ActiveTurnTransport.dashboard,
+    );
+    if (started != null) {
+      turn.followAdmission(started.admissionId, started.executionGeneration);
+    }
+    _applyGatewaySnapshot(turn, record);
+    if (!turn.running) {
+      _waitForGatewayQueue(turn, id, epoch);
+      return true;
+    }
+    _gatewayTurn = turn;
     _ensureTurnBubble(record);
     state = state.copyWith(streaming: true, runId: turn.turnId);
     _reasonWatch
       ..reset()
       ..start();
-    _listenToGateway(record.assistantMessageId, turn, epoch);
+    _listenToGateway(id, turn, epoch);
+    await _rememberActiveRun(
+      sessionId: sessionId,
+      runId: turn.turnId,
+      assistantMessageId: id,
+      startedAt: record.startedAt,
+      model: record.model,
+      transport: ActiveTurnTransport.dashboard,
+    );
+    return true;
+  }
+
+  ActiveRunRecord _queuedRecord(GatewayLiveTurn turn, ActiveRunRecord record) {
+    if (!turn.running || turn.recoveryMode == GatewayRecoveryMode.gap) {
+      return record;
+    }
+    final prompt = turn.pendingPrompts
+        .where(
+          (entry) => entry.isRunning && entry.inputId.startsWith('mobile-'),
+        )
+        .firstOrNull;
+    if (prompt == null) return record;
+    final id = 'queued-${prompt.admissionId}';
+    turn.followAdmission(prompt.admissionId, prompt.executionGeneration);
+    if (id == record.assistantMessageId) return record;
+    return ActiveRunRecord(
+      sessionId: record.sessionId,
+      runId: turn.turnId,
+      assistantMessageId: id,
+      startedAt: DateTime.now(),
+      model: record.model,
+      transport: ActiveTurnTransport.dashboard,
+    );
+  }
+
+  void _waitForGatewayQueue(
+    GatewayLiveTurn turn,
+    String assistantId,
+    int epoch,
+  ) {
+    _gatewayTurn = turn;
+    state = state.copyWith(streaming: false, runId: null);
+    _listenToGateway(assistantId, turn, epoch);
   }
 
   /// Reconstrói a lista a partir do histórico **sem perder o turno em curso**.
@@ -1238,8 +1522,14 @@ class ChatController extends _$ChatController {
       pendingClarification: null,
       approvalError: null,
       clarificationError: null,
+      pendingGatewayPrompts: turn.recoveryMode == GatewayRecoveryMode.gap
+          ? state.pendingGatewayPrompts
+          : turn.pendingPrompts,
     );
     if (turn.recoveryMode == GatewayRecoveryMode.gap) return;
+    final runningPrompt = turn.running
+        ? turn.pendingPrompts.where((entry) => entry.isRunning).firstOrNull
+        : null;
     if (turn.recoveryMode == GatewayRecoveryMode.turn) {
       final timeline = [
         ...conversationTimeline(
@@ -1248,7 +1538,7 @@ class ChatController extends _$ChatController {
         ),
       ];
       var user = timeline.lastIndexWhere((m) => m is UserMessage);
-      final prompt = turn.inflight?.user;
+      final prompt = turn.inflight?.user ?? runningPrompt?.text;
       if (prompt != null &&
           prompt.isNotEmpty &&
           (user < 0 || (timeline[user] as UserMessage).text != prompt)) {
@@ -1282,6 +1572,27 @@ class ChatController extends _$ChatController {
     }
     final inflight = turn.inflight;
     if (inflight == null) {
+      if (runningPrompt != null &&
+          record.assistantMessageId == 'queued-${runningPrompt.admissionId}' &&
+          _assistantById(record.assistantMessageId) == null) {
+        final timeline = conversationTimeline(
+          turn.initialHistory,
+          model: record.model,
+        );
+        final tail = timeline.lastOrNull;
+        state = state.copyWith(
+          messages: [
+            ...timeline,
+            if (tail is! UserMessage || tail.text != runningPrompt.text)
+              ChatMessage.user(
+                id: '${record.assistantMessageId}-user',
+                text: runningPrompt.text,
+                time: _hhmmFrom(record.startedAt),
+              ),
+          ],
+        );
+        return;
+      }
       _applyGatewayHistory(turn.initialHistory, record);
       return;
     }
@@ -1574,7 +1885,10 @@ class ChatController extends _$ChatController {
 
   void _clearActiveRun() {
     final sessionId = state.sessionId;
-    if (sessionId != null) unawaited(_clearActiveRunFor(sessionId));
+    if (sessionId != null &&
+        !(_gatewayTurn?.canEnqueue == true && _hasGatewayQueue)) {
+      unawaited(_clearActiveRunFor(sessionId));
+    }
   }
 
   Future<void> _clearActiveRunFor(String sessionId) async {
@@ -1591,29 +1905,112 @@ class ChatController extends _$ChatController {
   void _listenToGateway(String messageId, GatewayLiveTurn turn, int epoch) {
     if (!_canListen(epoch)) return;
     final generation = _listenerGeneration;
+    var assistantId = messageId;
     var reconciling = false;
 
     void reconcile() {
       if (reconciling ||
           !_canListen(epoch, generation) ||
-          _assistantIsTerminal(messageId)) {
+          (_assistantIsTerminal(assistantId) && !_hasGatewayQueue)) {
         return;
       }
       reconciling = true;
       unawaited(
-        _reconcileGatewayAfterDisconnect(messageId, turn, epoch, generation),
+        _reconcileGatewayAfterDisconnect(assistantId, turn, epoch, generation),
       );
     }
 
     _sub = turn.events.listen(
       (event) {
-        if (_canListen(epoch, generation) && !_assistantIsTerminal(messageId)) {
-          _onEvent(messageId, event, epoch);
+        if (!_canListen(epoch, generation)) return;
+        if (event case RunUnknown(
+          type: 'message.start',
+          :final data,
+        ) when !state.streaming || _assistantIsTerminal(assistantId)) {
+          final admissionId = data['admission_id'];
+          final prompt = state.pendingGatewayPrompts
+              .where((entry) => entry.admissionId == admissionId)
+              .firstOrNull;
+          if (prompt != null) {
+            assistantId = _startQueuedGatewayTurn(turn, prompt);
+          }
+        }
+        if (event case RunUnknown(
+          type: 'session.info',
+          :final data,
+        ) when turn.canEnqueue && data['pending'] is List) {
+          final pending = GatewayPendingPrompt.fromList(data['pending']);
+          final started = pending.where((entry) => entry.isRunning).firstOrNull;
+          if (started != null &&
+              (!state.streaming || _assistantIsTerminal(assistantId)) &&
+              data['running'] == true) {
+            assistantId = _startQueuedGatewayTurn(turn, started);
+          }
+          _projectGatewayQueue(turn.storedSessionId, pending);
+          if (!state.streaming && !_hasGatewayQueue) _clearActiveRun();
+        }
+        if (!_assistantIsTerminal(assistantId)) {
+          _onEvent(assistantId, event, epoch);
         }
       },
       onError: (Object _) => reconcile(),
       onDone: reconcile,
     );
+  }
+
+  void _projectGatewayQueue(
+    String sessionId,
+    List<GatewayPendingPrompt> prompts,
+  ) {
+    final attempt = _queueAttempts[sessionId];
+    if (_busySends.contains(sessionId) &&
+        attempt != null &&
+        prompts.any((prompt) => prompt.inputId == attempt.inputId)) {
+      _observedQueueInputs.add(attempt.inputId);
+    }
+    state = state.copyWith(pendingGatewayPrompts: prompts);
+  }
+
+  String _startQueuedGatewayTurn(
+    GatewayLiveTurn turn,
+    GatewayPendingPrompt prompt,
+  ) {
+    final id = 'queued-${prompt.admissionId}';
+    turn.followAdmission(prompt.admissionId, prompt.executionGeneration);
+    final startedAt = DateTime.now();
+    state = state.copyWith(
+      streaming: true,
+      runId: turn.turnId,
+      pendingGatewayPrompts: state.pendingGatewayPrompts
+          .where((entry) => entry.admissionId != prompt.admissionId)
+          .toList(),
+      messages: [
+        ...state.messages,
+        ChatMessage.user(id: '$id-user', text: prompt.text, time: _hhmm()),
+        ChatMessage.assistant(
+          id: id,
+          phase: state.reasoning.showActivity
+              ? ChatPhase.reasoning
+              : ChatPhase.writing,
+          runId: turn.turnId,
+          time: _hhmm(),
+          model: state.modelId,
+        ),
+      ],
+    );
+    _reasonWatch
+      ..reset()
+      ..start();
+    unawaited(
+      _rememberActiveRun(
+        sessionId: turn.storedSessionId,
+        runId: turn.turnId,
+        assistantMessageId: id,
+        startedAt: startedAt,
+        transport: ActiveTurnTransport.dashboard,
+      ),
+    );
+    return id;
   }
 
   Future<void> _reconcileGatewayAfterDisconnect(
@@ -1631,10 +2028,11 @@ class ChatController extends _$ChatController {
     await disconnected.close();
 
     Object? lastError;
+    bool superseded() =>
+        !_canListen(epoch, generation) ||
+        (_assistantIsTerminal(messageId) && !_hasGatewayQueue);
     for (var attempt = 0; attempt < 5; attempt++) {
-      if (!_canListen(epoch, generation) || _assistantIsTerminal(messageId)) {
-        return;
-      }
+      if (superseded()) return;
       if (attempt > 0) {
         final base = ref.read(runReconciliationDelayProvider);
         final delay = base * (1 << (attempt - 1));
@@ -1643,9 +2041,7 @@ class ChatController extends _$ChatController {
               ? const Duration(seconds: 2)
               : delay,
         );
-        if (!_canListen(epoch, generation) || _assistantIsTerminal(messageId)) {
-          return;
-        }
+        if (superseded()) return;
       }
 
       try {
@@ -1658,22 +2054,35 @@ class ChatController extends _$ChatController {
           recover: true,
           after: _gatewayCursors[disconnected.storedSessionId],
         );
-        if (!_canListen(epoch, generation) || _assistantIsTerminal(messageId)) {
+        if (superseded()) {
           await resumed.close();
           return;
         }
 
-        final record = ActiveRunRecord(
-          sessionId: disconnected.storedSessionId,
-          runId: resumed.turnId,
-          assistantMessageId: messageId,
-          startedAt: DateTime.now(),
-          model: state.modelId,
-          transport: ActiveTurnTransport.dashboard,
+        final record = _queuedRecord(
+          resumed,
+          ActiveRunRecord(
+            sessionId: disconnected.storedSessionId,
+            runId: resumed.turnId,
+            assistantMessageId: messageId,
+            startedAt: DateTime.now(),
+            model: state.modelId,
+            transport: ActiveTurnTransport.dashboard,
+          ),
         );
         _applyGatewaySnapshot(resumed, record);
+        if (resumed.recoveryMode == GatewayRecoveryMode.gap &&
+            _assistantIsTerminal(messageId) &&
+            _hasGatewayQueue) {
+          _waitForGatewayQueue(resumed, messageId, epoch);
+          return;
+        }
         if (!resumed.running &&
             resumed.recoveryMode == GatewayRecoveryMode.snapshot) {
+          if (resumed.canEnqueue && _hasGatewayQueue) {
+            _waitForGatewayQueue(resumed, record.assistantMessageId, epoch);
+            return;
+          }
           turnCapture.endTurn('retomada terminal pelo snapshot');
           await resumed.close();
           await _clearActiveRunFor(disconnected.storedSessionId);
@@ -1688,12 +2097,12 @@ class ChatController extends _$ChatController {
         await _rememberActiveRun(
           sessionId: disconnected.storedSessionId,
           runId: resumed.turnId,
-          assistantMessageId: messageId,
+          assistantMessageId: record.assistantMessageId,
           startedAt: record.startedAt,
           model: record.model,
           transport: ActiveTurnTransport.dashboard,
         );
-        _listenToGateway(messageId, resumed, epoch);
+        _listenToGateway(record.assistantMessageId, resumed, epoch);
         return;
       } catch (error) {
         lastError = error;
@@ -2233,7 +2642,10 @@ class ChatController extends _$ChatController {
         pendingClarification: null,
       );
     }
-    unawaited(_closeGatewayTurn());
+    // The gateway starts the next admission on this subscription.
+    if (!(_gatewayTurn?.canEnqueue == true && _hasGatewayQueue)) {
+      unawaited(_closeGatewayTurn());
+    }
   }
 
   void _finishFlagsOnly() => _reasonWatch.stop();

@@ -13,11 +13,14 @@ abstract class CapabilityFeatures with _$CapabilityFeatures {
     @Default(false)
     bool chatCompletionsStreaming,
     @JsonKey(name: 'responses_api') @Default(false) bool responsesApi,
-    @JsonKey(name: 'responses_streaming') @Default(false) bool responsesStreaming,
+    @JsonKey(name: 'responses_streaming')
+    @Default(false)
+    bool responsesStreaming,
     @JsonKey(name: 'run_submission') @Default(false) bool runSubmission,
     @JsonKey(name: 'run_status') @Default(false) bool runStatus,
     @JsonKey(name: 'run_events_sse') @Default(false) bool runEventsSse,
     @JsonKey(name: 'run_stop') @Default(false) bool runStop,
+    @JsonKey(name: 'run_steer') @Default(false) bool runSteer,
     @JsonKey(name: 'run_approval_response')
     @Default(false)
     bool runApprovalResponse,
@@ -51,9 +54,9 @@ class CapabilityAuth {
   const CapabilityAuth({this.type, this.required = false});
 
   factory CapabilityAuth.fromJson(Map<String, dynamic> json) => CapabilityAuth(
-        type: json['type'] as String?,
-        required: json['required'] as bool? ?? false,
-      );
+    type: json['type'] as String?,
+    required: json['required'] as bool? ?? false,
+  );
 
   final String? type;
   final bool required;

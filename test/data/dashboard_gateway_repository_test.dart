@@ -1548,6 +1548,8 @@ void main() {
             ],
           },
           'approval.respond' || 'clarify.respond' => {'status': 'resolved'},
+          'session.steer' => {'status': 'queued'},
+          'prompt.submit' => {'status': 'queued', 'admission_id': 'second'},
           _ => null,
         },
       );
@@ -1569,6 +1571,10 @@ void main() {
         answer: ['Azul', 'Verde'],
         request: clarify,
       );
+      final receipt = await turn.enqueue(
+        'A próxima pergunta',
+        inputId: 'attempt',
+      );
       await turn.steer('Continue o teste');
 
       expect(socket.paramsFor('approval.respond'), {
@@ -1584,6 +1590,13 @@ void main() {
         'answer': '["Azul","Verde"]',
       });
       expect(answer.remaining, isEmpty);
+      expect(receipt.admissionId, 'second');
+      expect(socket.paramsFor('prompt.submit'), {
+        'session_id': 'live-session',
+        'input_id': 'attempt',
+        'text': 'A próxima pergunta',
+        'queued': true,
+      });
       expect(socket.paramsFor('session.steer')['execution_generation'], 8);
       expect(socket.responses, isEmpty);
       await turn.close();

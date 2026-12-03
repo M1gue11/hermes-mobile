@@ -5,6 +5,7 @@ import '../../domain/models/chat_message.dart';
 import '../../domain/models/clarify_request.dart';
 import '../../domain/models/hermes_failure.dart';
 import '../../domain/models/reasoning_config.dart';
+import '../../domain/repositories/gateway_repository.dart';
 
 part 'chat_state.freezed.dart';
 
@@ -21,6 +22,8 @@ abstract class ChatState with _$ChatState {
     @Default('') String instructions,
     String? sessionId,
     String? runId,
+    @Default(<GatewayPendingPrompt>[])
+    List<GatewayPendingPrompt> pendingGatewayPrompts,
 
     /// A rota já abriu, mas histórico e eventual turno ativo ainda estão sendo
     /// reconciliados. Nunca deve bloquear a navegação na lista.

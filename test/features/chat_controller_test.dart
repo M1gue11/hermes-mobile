@@ -63,6 +63,239 @@ ProviderContainer makeContainer([
 
 void main() {
   test(
+    'replay inicia a mensagem da fila após retorno do segundo plano',
+    () async {
+      final first = FakeGatewayLiveTurn(
+        storedSessionId: 'session-2',
+        liveSessionId: 'live',
+        canEnqueue: true,
+        cursor: const GatewayReplayCursor(
+          sessionId: 'live',
+          epoch: 'epoch',
+          seq: 7,
+        ),
+      );
+      final resumed = FakeGatewayLiveTurn(
+        storedSessionId: 'session-2',
+        liveSessionId: 'live',
+        canEnqueue: true,
+        recoveryMode: GatewayRecoveryMode.gap,
+      );
+      final container = makeContainer(
+        null,
+        null,
+        FakeGatewayRepository(turns: [first, resumed]),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(chatControllerProvider.notifier);
+      await controller.openConversation(
+        const Conversation(id: 'session-2', title: 'Teste'),
+      );
+      expect(await controller.send('Pergunta'), isTrue);
+      expect(
+        await controller.sendDuringTurn(
+          'Próxima',
+          sessionId: 'session-2',
+          assistantId: controller.activeAssistantId,
+          enqueue: true,
+        ),
+        isNull,
+      );
+      final receiptId = first.enqueued.single.inputId;
+      first.add(const RunEvent.completed(output: 'Resposta original'));
+
+      await controller.setLiveUpdatesVisible(false);
+      await controller.setLiveUpdatesVisible(true);
+      resumed.add(
+        RunEvent.unknown('message.start', {'admission_id': receiptId}),
+      );
+      resumed.add(const RunEvent.completed(output: 'Resposta seguinte'));
+
+      expect(resumed.submitted, isEmpty);
+      expect(resumed.followedAdmissions, [receiptId]);
+      expect(
+        container
+            .read(chatControllerProvider)
+            .messages
+            .map((message) => message.text),
+        ['Pergunta', 'Resposta original', 'Próxima', 'Resposta seguinte'],
+      );
+    },
+  );
+
+  test('steering entrega texto ao turno ativo sem criar outro turno', () async {
+    final turn = FakeGatewayLiveTurn(
+      storedSessionId: 'session-2',
+      liveSessionId: 'live',
+    );
+    final container = makeContainer(
+      null,
+      null,
+      FakeGatewayRepository(turns: [turn]),
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(chatControllerProvider.notifier);
+    await controller.openConversation(
+      const Conversation(id: 'session-2', title: 'Teste'),
+    );
+    await controller.send('Pergunta');
+
+    final assistantId = controller.activeAssistantId;
+    expect(controller.canSteer, isTrue);
+    expect(controller.canEnqueue, isFalse);
+    expect(
+      await controller.sendDuringTurn(
+        '  Seja breve  ',
+        sessionId: 'session-2',
+        assistantId: assistantId,
+        enqueue: false,
+      ),
+      isNull,
+    );
+    expect(turn.submitted, ['Pergunta']);
+    expect(turn.steered, ['Seja breve']);
+    final messages = container.read(chatControllerProvider).messages;
+    expect(messages, hasLength(2));
+    final activity = (messages.last as AssistantMessage).activityItems.single;
+    expect(
+      activity,
+      isA<TurnSteering>().having((item) => item.text, 'text', 'Seja breve'),
+    );
+  });
+
+  test(
+    'fila espera o turno atual e acompanha a próxima resposta no mesmo socket',
+    () async {
+      final turn = FakeGatewayLiveTurn(
+        storedSessionId: 'session-2',
+        liveSessionId: 'live',
+        canEnqueue: true,
+      );
+      final container = makeContainer(
+        null,
+        null,
+        FakeGatewayRepository(turns: [turn]),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(chatControllerProvider.notifier);
+      await controller.openConversation(
+        const Conversation(id: 'session-2', title: 'Teste'),
+      );
+      await controller.send('Primeira pergunta');
+      final assistantId = controller.activeAssistantId;
+      final submitted = Completer<GatewayPromptReceipt>();
+      turn.enqueueHandler = (_, _) => submitted.future;
+
+      Future<String?> queue() => controller.sendDuringTurn(
+        'Segunda pergunta',
+        sessionId: 'session-2',
+        assistantId: assistantId,
+        enqueue: true,
+      );
+      final pending = queue();
+      expect(await queue(), contains('Aguarde'));
+      final inputId = turn.enqueued.single.inputId;
+      turn.add(
+        RunEvent.unknown('session.info', {
+          'running': true,
+          'pending': [
+            {
+              'admission_id': 'next',
+              'input_id': inputId,
+              'text': 'Segunda pergunta',
+              'status': 'queued',
+            },
+          ],
+        }),
+      );
+      submitted.complete(
+        const GatewayPromptReceipt(status: 'queued', admissionId: 'next'),
+      );
+      expect(await pending, isNull);
+      expect(
+        container
+            .read(chatControllerProvider)
+            .pendingGatewayPrompts
+            .single
+            .text,
+        'Segunda pergunta',
+      );
+      expect(container.read(chatControllerProvider).messages, hasLength(2));
+
+      turn.add(const RunEvent.completed(output: 'Primeira resposta'));
+      expect(turn.closed, isFalse);
+      turn.add(
+        const RunEvent.unknown('message.start', {
+          'admission_id': 'next',
+          'execution_generation': 2,
+        }),
+      );
+      turn.add(const RunEvent.delta('Segunda'));
+      turn.add(const RunEvent.completed(output: 'Segunda resposta'));
+
+      expect(turn.followedAdmissions, ['next']);
+      expect(turn.submitted, ['Primeira pergunta']);
+      expect(
+        container
+            .read(chatControllerProvider)
+            .messages
+            .map((message) => message.text),
+        [
+          'Primeira pergunta',
+          'Primeira resposta',
+          'Segunda pergunta',
+          'Segunda resposta',
+        ],
+      );
+      expect(
+        container.read(chatControllerProvider).pendingGatewayPrompts,
+        isEmpty,
+      );
+      expect(container.read(chatControllerProvider).streaming, isFalse);
+    },
+  );
+
+  test(
+    'repetição após confirmação perdida mantém a identidade de fila',
+    () async {
+      final turn = FakeGatewayLiveTurn(
+        storedSessionId: 'session-2',
+        liveSessionId: 'live',
+        canEnqueue: true,
+      );
+      final container = makeContainer(
+        null,
+        null,
+        FakeGatewayRepository(turns: [turn]),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(chatControllerProvider.notifier);
+      await controller.openConversation(
+        const Conversation(id: 'session-2', title: 'Teste'),
+      );
+      await controller.send('Pergunta');
+      turn.enqueueHandler = (_, _) async =>
+          throw const GatewaySubmissionUncertain();
+      Future<String?> queue() => controller.sendDuringTurn(
+        'Próxima',
+        sessionId: 'session-2',
+        assistantId: controller.activeAssistantId,
+        enqueue: true,
+      );
+
+      expect(await queue(), contains('confirmação da fila não chegou'));
+      turn.enqueueHandler = null;
+      expect(await queue(), isNull);
+      expect(turn.enqueued, hasLength(2));
+      expect(turn.enqueued.first.inputId, turn.enqueued.last.inputId);
+      expect(
+        container.read(chatControllerProvider).pendingGatewayPrompts,
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
     'A79: interrupt recusado avisa e mantém o turno recebendo eventos',
     () async {
       final turn =

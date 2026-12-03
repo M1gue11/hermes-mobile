@@ -108,6 +108,7 @@ abstract interface class HermesRepository {
 
   /// Pede cancelamento (`POST /v1/runs/{id}/stop`): `running` -> `stopping`.
   Future<Run> stopRun(String runId);
+  Future<bool> steerRun(String runId, String text);
 
   /// Responde a um `approval.request` (`POST /v1/runs/{id}/approval`).
   ///

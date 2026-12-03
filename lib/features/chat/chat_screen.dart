@@ -42,6 +42,8 @@ import 'widgets/gateway_commands.dart';
 import 'widgets/read_aloud_action.dart';
 import 'widgets/sheets.dart';
 
+enum _BusySendAction { steer, enqueue, stop }
+
 /// Tela de conversa com o agente. Mostra a thread (raciocínio + tools + texto),
 /// o composer e a barra de streaming. Lê tudo do [ChatController].
 class ChatScreen extends ConsumerStatefulWidget {
@@ -77,6 +79,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   String? _draftSessionId;
   var _restoringDraft = false;
   var _commandSubmitting = false;
+  var _busySending = false;
   var _commandSuggestionsDismissed = false;
   String _previousComposerText = '';
   PageRoute<dynamic>? _observedRoute;
@@ -302,6 +305,139 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (_draftSessionId == chat.sessionId) _input.clear();
     // Quem acabou de falar quer ver a própria mensagem e a resposta.
     _resumeFollowing();
+  }
+
+  Future<void> _openBusySendMenu(
+    BuildContext anchor, {
+    required bool canStop,
+  }) async {
+    final controller = ref.read(chatControllerProvider.notifier);
+    final sessionId = ref.read(chatControllerProvider).sessionId;
+    final assistantId = controller.activeAssistantId;
+    final draft = _input.text;
+    if (sessionId == null || !controller.canSteer || _busySending) return;
+
+    final box = anchor.findRenderObject()! as RenderBox;
+    final overlay =
+        Navigator.of(anchor).overlay!.context.findRenderObject()! as RenderBox;
+    final tokens = HermesTokens.of(anchor);
+    final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
+    final action = await showMenu<_BusySendAction>(
+      context: anchor,
+      position: RelativeRect.fromSize(origin & box.size, overlay.size),
+      color: tokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: tokens.line),
+      ),
+      items: [
+        _busySendItem(
+          tokens,
+          _BusySendAction.steer,
+          Icons.alt_route_rounded,
+          'Orientar agora',
+          'Acrescenta uma orientação ao turno em andamento',
+        ),
+        if (controller.canEnqueue)
+          _busySendItem(
+            tokens,
+            _BusySendAction.enqueue,
+            Icons.schedule_rounded,
+            'Enfileirar mensagem',
+            'Envia em um novo turno quando chegar a vez',
+          ),
+        if (canStop)
+          _busySendItem(
+            tokens,
+            _BusySendAction.stop,
+            Icons.stop_rounded,
+            'Parar a resposta',
+            'Interrompe o turno em andamento',
+          ),
+      ],
+    );
+    if (!mounted || action == null || _busySending) return;
+    final chat = ref.read(chatControllerProvider);
+    if (chat.sessionId != sessionId ||
+        assistantId != controller.activeAssistantId) {
+      _showComposerError(
+        'A execução mudou. Confira a conversa antes de enviar.',
+      );
+      return;
+    }
+    if (chat.pendingApproval != null || chat.pendingClarification != null) {
+      _showComposerError('Responda ao pedido pendente antes de enviar.');
+      return;
+    }
+    if (action == _BusySendAction.stop) {
+      await _stop();
+      return;
+    }
+    if (_input.text != draft) return;
+
+    setState(() => _busySending = true);
+    final enqueue = action == _BusySendAction.enqueue;
+    try {
+      final error = await controller.sendDuringTurn(
+        draft,
+        sessionId: sessionId,
+        assistantId: assistantId,
+        enqueue: enqueue,
+      );
+      if (!mounted) return;
+      if (error == null) {
+        final drafts = ref.read(chatDraftsProvider.notifier);
+        if (drafts.draftFor(sessionId) == draft) drafts.clear(sessionId);
+        if (_draftSessionId == sessionId && _input.text == draft) {
+          _input.clear();
+        }
+      }
+      if (ref.read(chatControllerProvider).sessionId != sessionId) return;
+      if (error != null) {
+        _showComposerError(error);
+      } else if (!enqueue) {
+        _showComposerError('Orientação aceita pelo Hermes.');
+      }
+    } finally {
+      if (mounted) setState(() => _busySending = false);
+    }
+  }
+
+  PopupMenuItem<_BusySendAction> _busySendItem(
+    HermesTokens tokens,
+    _BusySendAction action,
+    IconData icon,
+    String label,
+    String description,
+  ) => PopupMenuItem(
+    value: action,
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    child: Row(
+      children: [
+        Icon(icon, size: 20, color: tokens.dim),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: tokens.serif.copyWith(fontSize: 17, color: tokens.ink),
+              ),
+              Text(
+                description,
+                style: tokens.serif.copyWith(fontSize: 14, color: tokens.dim),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _stop() async {
+    final error = await ref.read(chatControllerProvider.notifier).stop();
+    if (mounted && error != null) _showComposerError(error);
   }
 
   Future<String> _prepareAttachmentInput(String sessionId, String text) => ref
@@ -804,6 +940,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   input: _input,
                   focusNode: _composerFocus,
                   streaming: state.streaming,
+                  queuedPrompts: state.pendingGatewayPrompts
+                      .where((prompt) => prompt.isQueued)
+                      .toList(),
+                  canSteer: _chatController?.canSteer ?? false,
+                  busySending: _busySending,
                   conversationReady:
                       !state.openingConversation &&
                       !commandState.busy &&
@@ -827,6 +968,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   modelLabel: shortModelLabel(state.modelId),
                   promptHint: persona.composerHint,
                   onSend: _send,
+                  onBusySend: _openBusySendMenu,
                   onAttach: () => ref
                       .read(attachmentComposerControllerProvider.notifier)
                       .pickFile(),
@@ -838,12 +980,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   onDismissAttachmentError: () => ref
                       .read(attachmentComposerControllerProvider.notifier)
                       .clearError(),
-                  onStop: () async {
-                    final error = await ref
-                        .read(chatControllerProvider.notifier)
-                        .stop();
-                    if (mounted && error != null) _showComposerError(error);
-                  },
+                  onStop: _stop,
                   onOpenModel: () => showModelSheet(context, ref),
                   onOpenResources: () => showChatResourcesSheet(
                     context,
@@ -1295,6 +1432,9 @@ class _Composer extends StatelessWidget {
     required this.input,
     required this.focusNode,
     required this.streaming,
+    required this.queuedPrompts,
+    required this.canSteer,
+    required this.busySending,
     required this.conversationReady,
     required this.canStop,
     required this.attachments,
@@ -1306,6 +1446,7 @@ class _Composer extends StatelessWidget {
     required this.modelLabel,
     required this.promptHint,
     required this.onSend,
+    required this.onBusySend,
     required this.onStop,
     required this.onAttach,
     required this.onRemoveAttachment,
@@ -1319,6 +1460,9 @@ class _Composer extends StatelessWidget {
   final TextEditingController input;
   final FocusNode focusNode;
   final bool streaming;
+  final List<GatewayPendingPrompt> queuedPrompts;
+  final bool canSteer;
+  final bool busySending;
   final bool conversationReady;
   final bool canStop;
   final List<ComposerAttachment> attachments;
@@ -1332,6 +1476,8 @@ class _Composer extends StatelessWidget {
   final String modelLabel;
   final String promptHint;
   final VoidCallback onSend;
+  final Future<void> Function(BuildContext anchor, {required bool canStop})
+  onBusySend;
   final VoidCallback onStop;
   final VoidCallback onAttach;
   final ValueChanged<String> onRemoveAttachment;
@@ -1353,7 +1499,19 @@ class _Composer extends StatelessWidget {
         conversationReady &&
         (hasText || hasAttachments) &&
         (!streaming || commandInput) &&
+        (queuedPrompts.isEmpty || commandInput) &&
         !awaitingApproval &&
+        !attachmentBusy &&
+        !busySending &&
+        !recording;
+    final showSendMenu =
+        streaming &&
+        canSteer &&
+        hasText &&
+        !commandInput &&
+        !hasAttachments &&
+        !awaitingApproval &&
+        conversationReady &&
         !attachmentBusy &&
         !recording;
     final canCompose =
@@ -1408,6 +1566,10 @@ class _Composer extends StatelessWidget {
               ],
             ),
           ),
+          if (queuedPrompts.isNotEmpty) ...[
+            _ComposerQueue(prompts: queuedPrompts),
+            const SizedBox(height: _folgaEntreFaixas),
+          ],
           // A folga acima de cada bloco opcional é a sobra do alvo de toque da
           // faixa anterior; a de baixo é explícita. Assim a barra tem o mesmo
           // respiro com e sem anexo, gravação ou aviso.
@@ -1520,15 +1682,30 @@ class _Composer extends StatelessWidget {
                         )
                       : const SizedBox(height: _alvoDeToque),
                 ),
-                _SendButton(
+                Builder(
                   key: const ValueKey('composer-send'),
-                  streaming: streaming && !commandInput,
-                  command: commandInput,
-                  awaitingApproval: awaitingApproval,
-                  enabled: canSend || (streaming && !commandInput && canStop),
-                  onTap: streaming && !commandInput
-                      ? (canStop ? onStop : null)
-                      : (canSend ? onSend : null),
+                  builder: (anchor) {
+                    final showStop =
+                        streaming && !commandInput && !showSendMenu;
+                    return _SendButton(
+                      streaming: showStop,
+                      command: commandInput,
+                      awaitingApproval: awaitingApproval,
+                      sendMenu: showSendMenu,
+                      confirmingSend: busySending && !showStop,
+                      enabled:
+                          canSend ||
+                          (showStop && canStop) ||
+                          (showSendMenu && !busySending),
+                      onTap: showSendMenu
+                          ? (busySending
+                                ? null
+                                : () => onBusySend(anchor, canStop: canStop))
+                          : showStop
+                          ? (canStop ? onStop : null)
+                          : (canSend ? onSend : null),
+                    );
+                  },
                 ),
               ],
             ),
@@ -1536,6 +1713,68 @@ class _Composer extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+class _ComposerQueue extends StatelessWidget {
+  const _ComposerQueue({required this.prompts});
+
+  final List<GatewayPendingPrompt> prompts;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = HermesTokens.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.schedule_rounded, size: 16, color: tokens.dim),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  prompts.length == 1
+                      ? '1 mensagem na fila'
+                      : '${prompts.length} mensagens na fila',
+                  style: tokens.serif.copyWith(fontSize: 15, color: tokens.dim),
+                ),
+              ),
+            ],
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 72),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(left: 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final prompt in prompts)
+                    Text(
+                      _preview(prompt.text),
+                      key: ValueKey(prompt.admissionId),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: tokens.serif.copyWith(
+                        fontSize: 15,
+                        color: tokens.ink,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _preview(String text) {
+    final envelope = parseAttachmentEnvelope(text);
+    if (envelope == null) return text;
+    if (envelope.caption.isNotEmpty) return envelope.caption;
+    return envelope.attachments.map((attachment) => attachment.name).join(', ');
   }
 }
 
@@ -1938,23 +2177,23 @@ class _ComposerError extends StatelessWidget {
 
 /// A ação primária da barra, e o único círculo preenchido dela.
 ///
-/// Três papéis no mesmo lugar, porque são o mesmo gesto em momentos
-/// diferentes: enviar, parar o que está sendo respondido, e o cadeado de quando
-/// há aprovação pendente. Mostrar "parar" durante a aprovação prometeria uma
-/// saída que este botão não dá, porque a saída explícita é recusar no card.
+/// A ação do compositor acompanha o rascunho e o estado do turno.
 class _SendButton extends StatelessWidget {
   const _SendButton({
-    super.key,
     required this.streaming,
     required this.enabled,
     required this.onTap,
     this.awaitingApproval = false,
     this.command = false,
+    this.sendMenu = false,
+    this.confirmingSend = false,
   });
   final bool streaming;
   final bool enabled;
   final bool awaitingApproval;
   final bool command;
+  final bool sendMenu;
+  final bool confirmingSend;
   final VoidCallback? onTap;
 
   @override
@@ -1966,13 +2205,23 @@ class _SendButton extends StatelessWidget {
     return _ComposerButton(
       icon: awaitingApproval
           ? Icons.lock_outline
-          : (streaming ? Icons.stop_rounded : Icons.arrow_upward_rounded),
+          : confirmingSend
+          ? Icons.hourglass_top_rounded
+          : (streaming
+                ? Icons.stop_rounded
+                : sendMenu
+                ? Icons.more_horiz_rounded
+                : Icons.arrow_upward_rounded),
       tooltip: awaitingApproval
           ? 'Aguardando sua decisão'
+          : confirmingSend
+          ? 'Confirmando envio'
           : (streaming
                 ? 'Parar a resposta'
                 : command
                 ? 'Executar comando'
+                : sendMenu
+                ? 'Opções de envio'
                 : 'Enviar mensagem'),
       background: fundo,
       foreground: aceso ? t.bg : t.faint,

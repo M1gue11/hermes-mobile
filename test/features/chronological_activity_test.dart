@@ -72,6 +72,60 @@ double contrastRatio(Color foreground, Color background) {
 }
 
 void main() {
+  testWidgets(
+    'orientação do usuário fica visível nos dois modos de atividade',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const guidance =
+          'Restrinja a análise aos arquivos alterados e mantenha '
+          'as referências às linhas.\nResuma os achados ao concluir.';
+      const turn = AssistantMessage(
+        id: 'steered-turn',
+        phase: ChatPhase.done,
+        text: 'Pronto.',
+        activityItems: [TurnActivity.steering(id: 'note', text: guidance)],
+      );
+      for (final chronological in [true, false]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.build(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(1.6)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: AssistantBubble(
+                  turn,
+                  chronologicalActivity: chronological,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final row = find.byKey(const ValueKey('turn-steering-note'));
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.byIcon(Icons.alt_route_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Sua orientação'), findsOneWidget);
+        expect(find.text(guidance), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      await closeAnimations(tester);
+    },
+  );
+
   testWidgets('modo cronológico é padrão e intercala notas e ferramentas', (
     tester,
   ) async {

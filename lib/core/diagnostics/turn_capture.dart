@@ -730,6 +730,7 @@ class TurnCapture extends ChangeNotifier {
   String _activityLine(TurnActivity item) => switch (item) {
     TurnCommentary(:final text) => 'comentário  ${_render("text", text)}',
     TurnActivityPreview(:final text) => 'atividade  ${_render("text", text)}',
+    TurnSteering(:final text) => 'orientação  ${_render("text", text)}',
     TurnReasoning(:final text) => 'raciocínio  ${_render("text", text)}',
     TurnSubagentActivity(:final run) => [
       'subagent  ${run.taskIndex + 1}/${run.taskCount}',

@@ -12,6 +12,26 @@ import 'package:hermes_mobile/data/http/http_hermes_repository.dart';
 
 void main() {
   group('HttpHermesRepository', () {
+    test(
+      'lê a capacidade e envia steering para o identificador da run',
+      () async {
+        final capabilities = _RecordingAdapter({
+          'platform': 'hermes-agent',
+          'features': {'run_steer': true},
+        });
+        final steering = _RecordingAdapter({'accepted': true});
+        final dio = Dio()..httpClientAdapter = capabilities;
+        final repository = HttpHermesRepository(apiKey: 'test-key', dio: dio);
+
+        expect((await repository.capabilities()).features.runSteer, isTrue);
+        dio.httpClientAdapter = steering;
+        expect(await repository.steerRun('run-1', 'Seja breve'), isTrue);
+        expect(steering.ultimo?.method, 'POST');
+        expect(steering.ultimo?.path, '/v1/runs/run-1/steer');
+        expect(steering.ultimo?.data, {'text': 'Seja breve'});
+      },
+    );
+
     test('normaliza timestamps e preserva números num das sessões', () async {
       final repository = HttpHermesRepository(
         apiKey: 'test-key',

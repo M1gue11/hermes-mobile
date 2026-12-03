@@ -26,6 +26,11 @@ sealed class TurnActivity with _$TurnActivity {
     required String text,
   }) = TurnActivityPreview;
 
+  const factory TurnActivity.steering({
+    required String id,
+    required String text,
+  }) = TurnSteering;
+
   const factory TurnActivity.reasoning({
     required String id,
     required String text,

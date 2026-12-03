@@ -30,6 +30,72 @@ import 'package:hermes_mobile/features/chat/launch_provider.dart';
 import '../support/stub_chat_launch.dart';
 
 void main() {
+  testWidgets(
+    'com texto durante a resposta, o botão oferece orientação, fila e parar',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final turn = FakeGatewayLiveTurn(
+        storedSessionId: 'session-1',
+        liveSessionId: 'live',
+        canEnqueue: true,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          chatLaunchProvider.overrideWithValue(StubChatLaunch()),
+          hermesRepositoryProvider.overrideWithValue(FakeHermesRepository()),
+          activeRunStoreProvider.overrideWithValue(MemoryActiveRunStore()),
+          gatewayRepositoryProvider.overrideWithValue(
+            FakeGatewayRepository(turns: [turn]),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container
+          .read(chatControllerProvider.notifier)
+          .openConversation(
+            const Conversation(id: 'session-1', title: 'Teste'),
+          );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(theme: AppTheme.build(), home: const ChatScreen()),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 450));
+
+      final input = find.byType(TextField).last;
+      final send = find.byKey(const ValueKey('composer-send'));
+      await tester.enterText(input, 'Primeira pergunta');
+      await tester.pump();
+      await tester.tap(send);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(turn.submitted, ['Primeira pergunta']);
+      expect(find.byTooltip('Parar a resposta'), findsOneWidget);
+
+      await tester.enterText(input, 'Segunda pergunta');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Opções de envio'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.text('Orientar agora'), findsOneWidget);
+      expect(find.text('Parar a resposta'), findsOneWidget);
+      await tester.tap(find.text('Enfileirar mensagem'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+
+      expect(turn.enqueued.single.text, 'Segunda pergunta');
+      expect(turn.interrupted, isFalse);
+      expect(find.text('1 mensagem na fila'), findsOneWidget);
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 1));
+    },
+  );
+
   testWidgets('anexa arquivo, envia e mostra card sem expor @file', (
     tester,
   ) async {

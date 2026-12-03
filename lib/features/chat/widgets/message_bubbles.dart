@@ -334,7 +334,14 @@ class AssistantBubble extends StatelessWidget {
             ),
           ],
           for (final item in message.activityItems)
-            if (item is TurnCommentary)
+            if (item case TurnSteering(:final id, :final text))
+              _SteeringEventRow(
+                key: ValueKey('turn-steering-$id'),
+                text: text,
+                first: true,
+                last: true,
+              )
+            else if (item is TurnCommentary)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: HermesMarkdown(item.text, persona: persona),
@@ -679,6 +686,12 @@ class _ChronologicalTimeline extends StatelessWidget {
           reasoning: true,
           onInteraction: onInteraction,
         ),
+        TurnSteering(:final id, :final text) => _SteeringEventRow(
+          key: ValueKey('turn-steering-$id'),
+          text: text,
+          first: first,
+          last: last,
+        ),
         TurnToolActivity(:final id, :final tool) => _ToolEventRow(
           key: ValueKey('turn-tool-$id'),
           eventId: id,
@@ -715,6 +728,46 @@ class _ChronologicalTimeline extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: events,
+      ),
+    );
+  }
+}
+
+class _SteeringEventRow extends StatelessWidget {
+  const _SteeringEventRow({
+    super.key,
+    required this.text,
+    required this.first,
+    required this.last,
+  });
+
+  final String text;
+  final bool first;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = HermesTokens.of(context);
+    return _TimelineEventFrame(
+      first: first,
+      last: last,
+      marker: Icon(Icons.alt_route_rounded, size: 16, color: t.accent),
+      header: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Sua orientação',
+            style: _noteLabelStyle(t).copyWith(color: t.ink),
+          ),
+        ),
+      ),
+      detail: Padding(
+        padding: const EdgeInsets.only(right: 4, bottom: 10),
+        child: Text(
+          text,
+          style: t.serif.copyWith(fontSize: 15, height: 1.45, color: t.ink),
+        ),
       ),
     );
   }

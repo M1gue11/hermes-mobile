@@ -86,12 +86,13 @@ extension TurnActivityPatterns on TurnActivity {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( TurnCommentary value)?  commentary,TResult Function( TurnActivityPreview value)?  activity,TResult Function( TurnReasoning value)?  reasoning,TResult Function( TurnToolActivity value)?  tool,TResult Function( TurnSubagentActivity value)?  subagent,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( TurnCommentary value)?  commentary,TResult Function( TurnActivityPreview value)?  activity,TResult Function( TurnSteering value)?  steering,TResult Function( TurnReasoning value)?  reasoning,TResult Function( TurnToolActivity value)?  tool,TResult Function( TurnSubagentActivity value)?  subagent,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case TurnCommentary() when commentary != null:
 return commentary(_that);case TurnActivityPreview() when activity != null:
-return activity(_that);case TurnReasoning() when reasoning != null:
+return activity(_that);case TurnSteering() when steering != null:
+return steering(_that);case TurnReasoning() when reasoning != null:
 return reasoning(_that);case TurnToolActivity() when tool != null:
 return tool(_that);case TurnSubagentActivity() when subagent != null:
 return subagent(_that);case _:
@@ -112,12 +113,13 @@ return subagent(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( TurnCommentary value)  commentary,required TResult Function( TurnActivityPreview value)  activity,required TResult Function( TurnReasoning value)  reasoning,required TResult Function( TurnToolActivity value)  tool,required TResult Function( TurnSubagentActivity value)  subagent,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( TurnCommentary value)  commentary,required TResult Function( TurnActivityPreview value)  activity,required TResult Function( TurnSteering value)  steering,required TResult Function( TurnReasoning value)  reasoning,required TResult Function( TurnToolActivity value)  tool,required TResult Function( TurnSubagentActivity value)  subagent,}){
 final _that = this;
 switch (_that) {
 case TurnCommentary():
 return commentary(_that);case TurnActivityPreview():
-return activity(_that);case TurnReasoning():
+return activity(_that);case TurnSteering():
+return steering(_that);case TurnReasoning():
 return reasoning(_that);case TurnToolActivity():
 return tool(_that);case TurnSubagentActivity():
 return subagent(_that);}
@@ -134,12 +136,13 @@ return subagent(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( TurnCommentary value)?  commentary,TResult? Function( TurnActivityPreview value)?  activity,TResult? Function( TurnReasoning value)?  reasoning,TResult? Function( TurnToolActivity value)?  tool,TResult? Function( TurnSubagentActivity value)?  subagent,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( TurnCommentary value)?  commentary,TResult? Function( TurnActivityPreview value)?  activity,TResult? Function( TurnSteering value)?  steering,TResult? Function( TurnReasoning value)?  reasoning,TResult? Function( TurnToolActivity value)?  tool,TResult? Function( TurnSubagentActivity value)?  subagent,}){
 final _that = this;
 switch (_that) {
 case TurnCommentary() when commentary != null:
 return commentary(_that);case TurnActivityPreview() when activity != null:
-return activity(_that);case TurnReasoning() when reasoning != null:
+return activity(_that);case TurnSteering() when steering != null:
+return steering(_that);case TurnReasoning() when reasoning != null:
 return reasoning(_that);case TurnToolActivity() when tool != null:
 return tool(_that);case TurnSubagentActivity() when subagent != null:
 return subagent(_that);case _:
@@ -159,11 +162,12 @@ return subagent(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String id,  String text,  int? rowId)?  commentary,TResult Function( String id,  String text)?  activity,TResult Function( String id,  String text)?  reasoning,TResult Function( String id,  ToolCall tool)?  tool,TResult Function( String id,  SubagentRun run)?  subagent,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String id,  String text,  int? rowId)?  commentary,TResult Function( String id,  String text)?  activity,TResult Function( String id,  String text)?  steering,TResult Function( String id,  String text)?  reasoning,TResult Function( String id,  ToolCall tool)?  tool,TResult Function( String id,  SubagentRun run)?  subagent,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case TurnCommentary() when commentary != null:
 return commentary(_that.id,_that.text,_that.rowId);case TurnActivityPreview() when activity != null:
-return activity(_that.id,_that.text);case TurnReasoning() when reasoning != null:
+return activity(_that.id,_that.text);case TurnSteering() when steering != null:
+return steering(_that.id,_that.text);case TurnReasoning() when reasoning != null:
 return reasoning(_that.id,_that.text);case TurnToolActivity() when tool != null:
 return tool(_that.id,_that.tool);case TurnSubagentActivity() when subagent != null:
 return subagent(_that.id,_that.run);case _:
@@ -184,11 +188,12 @@ return subagent(_that.id,_that.run);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String id,  String text,  int? rowId)  commentary,required TResult Function( String id,  String text)  activity,required TResult Function( String id,  String text)  reasoning,required TResult Function( String id,  ToolCall tool)  tool,required TResult Function( String id,  SubagentRun run)  subagent,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String id,  String text,  int? rowId)  commentary,required TResult Function( String id,  String text)  activity,required TResult Function( String id,  String text)  steering,required TResult Function( String id,  String text)  reasoning,required TResult Function( String id,  ToolCall tool)  tool,required TResult Function( String id,  SubagentRun run)  subagent,}) {final _that = this;
 switch (_that) {
 case TurnCommentary():
 return commentary(_that.id,_that.text,_that.rowId);case TurnActivityPreview():
-return activity(_that.id,_that.text);case TurnReasoning():
+return activity(_that.id,_that.text);case TurnSteering():
+return steering(_that.id,_that.text);case TurnReasoning():
 return reasoning(_that.id,_that.text);case TurnToolActivity():
 return tool(_that.id,_that.tool);case TurnSubagentActivity():
 return subagent(_that.id,_that.run);}
@@ -205,11 +210,12 @@ return subagent(_that.id,_that.run);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String id,  String text,  int? rowId)?  commentary,TResult? Function( String id,  String text)?  activity,TResult? Function( String id,  String text)?  reasoning,TResult? Function( String id,  ToolCall tool)?  tool,TResult? Function( String id,  SubagentRun run)?  subagent,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String id,  String text,  int? rowId)?  commentary,TResult? Function( String id,  String text)?  activity,TResult? Function( String id,  String text)?  steering,TResult? Function( String id,  String text)?  reasoning,TResult? Function( String id,  ToolCall tool)?  tool,TResult? Function( String id,  SubagentRun run)?  subagent,}) {final _that = this;
 switch (_that) {
 case TurnCommentary() when commentary != null:
 return commentary(_that.id,_that.text,_that.rowId);case TurnActivityPreview() when activity != null:
-return activity(_that.id,_that.text);case TurnReasoning() when reasoning != null:
+return activity(_that.id,_that.text);case TurnSteering() when steering != null:
+return steering(_that.id,_that.text);case TurnReasoning() when reasoning != null:
 return reasoning(_that.id,_that.text);case TurnToolActivity() when tool != null:
 return tool(_that.id,_that.tool);case TurnSubagentActivity() when subagent != null:
 return subagent(_that.id,_that.run);case _:
@@ -349,6 +355,74 @@ class _$TurnActivityPreviewCopyWithImpl<$Res>
 /// with the given fields replaced by the non-null parameter values.
 @override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? text = null,}) {
   return _then(TurnActivityPreview(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class TurnSteering implements TurnActivity {
+  const TurnSteering({required this.id, required this.text});
+
+
+@override final  String id;
+ final  String text;
+
+/// Create a copy of TurnActivity
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$TurnSteeringCopyWith<TurnSteering> get copyWith => _$TurnSteeringCopyWithImpl<TurnSteering>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TurnSteering&&(identical(other.id, id) || other.id == id)&&(identical(other.text, text) || other.text == text));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,id,text);
+
+@override
+String toString() {
+  return 'TurnActivity.steering(id: $id, text: $text)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $TurnSteeringCopyWith<$Res> implements $TurnActivityCopyWith<$Res> {
+  factory $TurnSteeringCopyWith(TurnSteering value, $Res Function(TurnSteering) _then) = _$TurnSteeringCopyWithImpl;
+@override @useResult
+$Res call({
+ String id, String text
+});
+
+
+
+
+}
+/// @nodoc
+class _$TurnSteeringCopyWithImpl<$Res>
+    implements $TurnSteeringCopyWith<$Res> {
+  _$TurnSteeringCopyWithImpl(this._self, this._then);
+
+  final TurnSteering _self;
+  final $Res Function(TurnSteering) _then;
+
+/// Create a copy of TurnActivity
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? text = null,}) {
+  return _then(TurnSteering(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
 as String,

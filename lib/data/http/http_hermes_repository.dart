@@ -415,6 +415,15 @@ class HttpHermesRepository implements HermesRepository {
     );
   }
 
+  @override
+  Future<bool> steerRun(String runId, String text) async {
+    final response = await _post<Map<String, dynamic>>(
+      '/v1/runs/$runId/steer',
+      data: {'text': text},
+    );
+    return response.data?['accepted'] == true;
+  }
+
   /// `POST /v1/runs/{id}/approval`.
   ///
   /// Com session authority o corpo tem de ser **exatamente**
