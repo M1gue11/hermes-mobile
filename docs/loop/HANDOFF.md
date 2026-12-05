@@ -6,6 +6,16 @@ afetado.
 
 ## Checkpoint
 
+- Em 2026-12-05, Miguel confirmou em aparelho o download de arquivos (A104),
+  a seleção múltipla (A78), a recusa do Parar (A79), a retomada da conversa
+  (A77) e o descarte da gravação ao sair (A89). Os aceites estão no vault.
+  Exportação de downloads no iOS e voz com texto digitado seguem na fila.
+- Em 2026-12-02, a `dev` ganhou orientação e fila durante o turno (A106) e
+  sincronização de aprovações e esclarecimentos com o gateway. A adaptação
+  Webapp com session authority já passou pelo emulador Android. O
+  [backlog](BACKLOG.md) e os [roteiros](USER_TESTING.md) registram o que falta
+  validar em aparelho.
+
 - Loop de 2026-11-09 (sem push): A104 download e salvamento nativo de arquivos,
   A78 seleção múltipla, A79 aviso de falha do Parar e A92 HTTP/HTTPS com avisos.
   Nenhuma dependência ou método TUI novo. Aceites e limites em BACKLOG e
@@ -38,15 +48,14 @@ afetado.
   somente leitura foram validados em aparelho; revalidar ao mudar o runtime.
 - Aceitos no aparelho até 2026-11-08: A65, A72 a A75, A78 (primeira parte),
   A80, A95 a A103 e B12/B13; o registro está no vault pessoal ("Histórico e
-  decisões do loop"). As validações ainda abertas (A60, A77, A89, A91) vivem
-  em [USER_TESTING.md](USER_TESTING.md). A94 segue aberto (aceite e relato
-  do `500` de `/v1/skills`).
-- Decisões do usuário em 2026-11-08, já no backlog: A104 é o próximo item;
-  B9 volta para refino no molde do Hermes Desktop (cartão na conversa e
-  bandeja acima do composer); A78 ganha seleção múltipla e voz com texto;
-  A92 libera qualquer URL com avisos de segurança; A98/B10 autorizados (a
-  allowlist era só do app); A79 se reduz a mostrar o erro do Parar; A90
-  fechado mantendo imagens remotas carregando sozinhas.
+  decisões do loop"). Consulte [USER_TESTING.md](USER_TESTING.md) para os
+  roteiros atuais. A94 segue aberto (aceite e relato do `500` de `/v1/skills`).
+- Decisões de 2026-11-08. B9 volta para refino no molde do Hermes Desktop
+  (cartão na conversa e bandeja acima do composer). A78 ganha seleção
+  múltipla e voz com texto. A92 libera HTTP e HTTPS com avisos de segurança.
+  A98/B10 ganhou autorização para usar os métodos de contexto. A79 passou a
+  mostrar o erro do Parar. A90 foi fechado com o carregamento automático de
+  imagens remotas.
 - A60 foi implementado em 2026-11-08 e o plugin instalado em 2026-11-09.
   Miguel confirmou no Android os avisos de conclusão e pergunta `clarify` com
   app fora de foreground/fechado. Os demais cenários continuam em

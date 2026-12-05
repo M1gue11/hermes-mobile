@@ -43,35 +43,24 @@ prompt uma vez. O modo legado passou a validação do adaptador contra o
 - Interrompa a conexão e reconecte; confira que o texto não foi enviado outra vez.
 - Prepare um anexo simples e envie uma mensagem que o referencia.
 
-## [ ] A104: baixar arquivo entregue na conversa
+## [ ] A106 — orientar o turno e enfileirar mensagens
 
-- Receba um `MEDIA:` não-imagem que esteja em uma pasta permitida no servidor.
-  Toque **Baixar arquivo**: veja bytes/progresso e, ao terminar, o seletor do
-  sistema com o nome correto. Salve em Downloads e confira o conteúdo.
-- Cancele um download em curso e feche o seletor sem salvar: estados distintos
-  de cancelamento, sem confirmação falsa de salvamento. Sair da conversa no
-  meio da transferência cancela e descarta o parcial.
-- Arquivo removido ou fora das pastas permitidas: veja o motivo da recusa no
-  próprio bloco; nenhuma página de login/erro deve virar arquivo salvo.
-- Desligue a rede durante a transferência e tente de novo depois de reconectar.
-  O Android já salvou um arquivo sintético no emulador; falta sucesso com um
-  arquivo permitido no runtime real (o smoke encontrou apenas duas recusas).
-- iOS: compilar em Mac e conferir exportação/cancelamento no seletor Arquivos.
+- Durante uma resposta, envie um texto com **Orientar agora**. Confira a
+  intervenção na timeline e a continuidade do mesmo turno.
+- Na Webapp com session authority, toque **Enfileirar mensagem** durante uma
+  resposta. Confira a indicação na fila e a abertura de um único turno novo
+  após o atual. Repita com toque rápido, perda de rede, troca de conversa e
+  retorno do segundo plano.
+- No fallback Runs com `run_steer`, confira **Orientar agora** e a recusa
+  quando o turno já terminou. O menu deve oferecer fila apenas quando o
+  gateway anuncia suporte.
 
-## [ ] A78: selecionar vários arquivos
+## [ ] A104 — exportar downloads no iOS
 
-- Com texto já digitado, abra Anexar e selecione vários arquivos numa só vez.
-  Todos aparecem na tira e a legenda permanece.
-- Inclua um arquivo maior que 25 MB: o aviso identifica o nome dele, e os
-  menores entram. Repita ultrapassando 10 anexos e 50 MB no total.
-- Cancele o seletor: anexos anteriores e texto permanecem; o envio volta a
-  ficar disponível. Voz com texto digitado ainda depende de A105.
-
-## [ ] A79: recusa do Parar visível
-
-- Durante um turno, corte a rede e toque **Parar a resposta**. A falha aparece
-  no aviso flutuante e a resposta não ganha estado de erro por esse motivo.
-- Reconecte: a resposta pode continuar chegando. Repita com `/stop`.
+- Em Mac, compile a versão iOS. Baixe um `MEDIA:` que aponte para um arquivo
+  permitido no servidor, salve pelo seletor Arquivos e confira o conteúdo.
+- Cancele a transferência e a exportação em tentativas separadas. Confira o
+  estado mostrado na conversa e repita a operação.
 
 ## [ ] A92: HTTP com avisos de transporte
 
@@ -122,28 +111,6 @@ nem copiar senha para logs/documentação.
 Lifecycle dos serviços e cartão de acompanhamento ainda **não estão na APK**;
 matriz para implementação futura em
 [NOTIFICATION_EVENTS_AND_LIVE_RUN.md](NOTIFICATION_EVENTS_AND_LIVE_RUN.md).
-
-## [ ] A77: conversa atualizada ao voltar
-
-- Abra uma conversa no celular, saia do app e continue essa mesma conversa pelo
-  desktop ou pelo Dashboard web. Volte ao app: a pergunta e a resposta novas
-  aparecem sem reabrir a conversa, e a posição de leitura não salta.
-- Volte de Skills ou Ferramentas para a conversa: o mesmo vale.
-- Sem mudança no servidor, voltar não pisca nem rola a thread.
-- Com o cartão de aprovação aberto, ou com uma resposta em andamento, voltar não
-  substitui nada na tela.
-- Com a rede cortada, voltar mantém o que estava na tela.
-
-## [ ] A89: gravação descartada ao sair
-
-- Comece uma gravação e vá para a tela inicial do Android: o indicador de
-  microfone do sistema apaga. Ao voltar, a conversa diz "A gravação foi
-  descartada ao sair da conversa."
-- Comece uma gravação e abra Recursos › Skills: a gravação é descartada do
-  mesmo jeito.
-- Comece uma gravação e puxe a cortina de notificações: a gravação continua.
-- Primeira gravação depois de instalar: o diálogo de permissão do microfone
-  não cancela nada.
 
 ## [ ] A91: confirmar a primeira chave SSH
 

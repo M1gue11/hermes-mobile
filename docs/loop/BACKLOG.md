@@ -11,50 +11,22 @@ O plano de ataque de produto e interface está em
 
 ## Agora
 
-1. **A104**, **A92** e **A79** implementados; falta o aceite em aparelho.
-   **A78** já seleciona vários arquivos; voz com texto ainda espera A105.
-2. Próximos itens com decisão tomada em 2026-11-08: B9 (refino dos
-   subagentes), A98/B10 (contexto da conversa
-   viva) e o pacote da barra de mensagem (A105 design, A78 anexos e voz,
-   A106 controles de envio), que começa pelo desenho de
-   A105.
-3. Aceites em aparelho pendentes: A60, A77, A89 e A91, com roteiros em
-   [USER_TESTING.md](USER_TESTING.md).
-
-## Próximo
-
-- [~] **A104 Baixar arquivos citados na conversa.** Pedido do usuário em
-  2026-11-08. Hoje um `MEDIA:` que não é imagem aparece só como "Arquivo no
-  servidor" (`agent_media_figure.dart`), sem ação: `/api/media` serve apenas
-  imagens. Permitir baixar ou abrir o arquivo no aparelho (salvar, compartilhar
-  ou abrir com outro app), com nome, tamanho e progresso, e explicar a recusa
-  quando o servidor não permitir. Candidatos no Dashboard 0.22.6:
-  `/api/files/ticket` + `/api/files/download` e `/api/files/stream`
-  (`hermes_cli/web_routers/files.py`); conferir a política de pastas
-  permitidas e a autenticação antes de usar. Arquivo baixado não pode ir para
-  log nem cache compartilhado.
-
-  Implementado em 2026-11-09: ação **Baixar arquivo** no `MEDIA:` não-imagem,
-  bytes/total/progresso, cancelamento e motivo da recusa. `GET
-  /api/files/download` usa cookie em header, sem ticket ou token na URL,
-  sem redirect; o servidor mantém sua política de pastas e arquivos sensíveis.
-  Transferência em fluxo para temporário privado, removido ao concluir, falhar,
-  cancelar ou sair; seletor nativo de destino no Android e iOS, sem dependência
-  nova. Caminhos com espaços são preservados em diretivas isoladas na linha ou
-  entre aspas (a sintaxe antiga cortava no primeiro espaço). Android validado
-  com salvamento real de arquivo sintético; 320 dp/180%
-  inspecionado, revisão visual `ship`. Runtime pareado já anuncia **0.23.0**:
-  duas referências existentes foram recusadas, sem arquivo permitido para
-  confirmar sucesso remoto. Falta esse aceite e compilar/testar o iOS em Mac.
+1. **Aceites restantes.** B0 (Webapp e histórico), A106 (orientação e fila),
+   A92 (conexão HTTP), A60 (cenários restantes de push), A91 (primeira chave
+   SSH), A94 (contrato 0.22.5) e A104 (exportação no iOS). Veja os roteiros
+   de aparelho em [USER_TESTING.md](USER_TESTING.md).
+2. **Próximos trabalhos de produto.** Medir B9 para refinar subagentes e
+   preparar o desenho da barra (A105), que inclui voz com texto (A78),
+   controles de envio (A106) e contexto da conversa viva (A98/B10).
 
 ## Barra de mensagem
 
 Itens que mexem no mesmo ponto da tela e devem ser trabalhados juntos, com um
-desenho único da barra antes de implementar cada um: A105 (design da barra),
-A78 (anexos e voz), A106 (controles de envio), A79 (erro do Parar) e o
-indicador de contexto de A98. A bandeja de subagentes de B9 (e talvez as
-tarefas de B11) fica logo acima da barra e entra no mesmo desenho. Composer
-hoje em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_ComposerSlot`,
+desenho único para as pendências de A105 (design da barra), A78 (voz com texto),
+A106 (controles de envio) e A98 (indicador de contexto). A bandeja de subagentes
+de B9 e um possível painel de tarefas de B11 entram no mesmo desenho.
+
+O composer fica em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_ComposerSlot`,
 `_ComposerButton`, `_ComposerAttachmentStrip`, `_ComposerTextAction`) e
 `attachment_composer_controller.dart`.
 
@@ -85,84 +57,29 @@ hoje em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_ComposerSlot`,
   rascunho e anexos sobrevivem a cada transição, e o leitor de tela anuncia
   cada controle.
 
-- [ ] **A78 Vários arquivos de uma vez e voz com texto digitado.** A primeira
-  parte (arquivo, voz e legenda no mesmo turno) foi aceita no aparelho em
-  2026-11-08. Refino decidido pelo usuário no mesmo dia:
-  - **seleção múltipla**: o seletor do sistema deixa escolher vários arquivos
-    de uma vez (`openFiles` do `file_selector` em vez de `openFile`, em
-    `device_attachment_source.dart`). Cada arquivo continua passando pelo
-    limite de 25 MB, e o lote pelos limites do composer (A87: 10 anexos,
-    50 MB no total); o que estourar é recusado com o nome do arquivo e o
-    resto entra;
-  - **gravar com texto já digitado**: o microfone fica disponível ao lado do
-    enviar quando há texto. Mostrar os dois no canto direito sem ambiguidade
-    sobre qual é a ação principal (enviar continua o primário). A transcrição
-    entra antes da legenda, como hoje. O lugar exato sai do desenho de A105.
+- [ ] **A78 Gravar voz com texto já digitado.** Seleção múltipla aceita por
+  Miguel em 2026-12-05. No desenho de A105, manter o microfone acessível
+  quando há texto e o envio como ação principal. A transcrição entra antes da
+  legenda. Validar que o texto é preservado após gravar ou cancelar.
 
-  Testes: lote com um arquivo grande demais, lote que estoura a contagem,
-  gravação iniciada com texto e o texto preservado depois dela.
+- [ ] **A106 Controles granulares de envio durante o turno.** Desde 2026-12-02
+  (commit `019d4d7`), a barra oferece **Orientar agora** para intervir no turno em
+  curso e **Enfileirar mensagem** para iniciar outro turno depois. A fila fica
+  no servidor com session authority e é reconciliada na reconexão. O fallback
+  Runs oferece orientação quando anuncia `run_steer`. O contrato está no
+  [mapeamento móvel](../dashboard-api/mobile-mapping.md).
 
-  Seleção múltipla implementada em 2026-11-09: `openFiles`, leitura sequencial
-  limitada pelo orçamento restante, recusas por nome e aproveitamento do resto
-  do lote. O seletor bloqueia novo toque enquanto está aberto. Testes cobrem
-  tamanho individual, contagem, total e arquivo que cresce durante a leitura.
-  Falta aceite do seletor no aparelho. O microfone com texto continua esperando
-  o desenho de A105; nenhuma disposição dos controles foi alterada.
-
-- [ ] **A106 Controles granulares de envio durante o turno.** Pedido do
-  usuário em 2026-11-08: enfileirar mensagem, orientar o turno em andamento
-  (steering) e afins. Absorve a parte de fila e steer que saiu de A79. Hoje,
-  com o turno rodando, a barra só oferece Parar; o repositório já tem
-  `steer()` sobre `session.steer` (método já na allowlist), mas nenhuma tela
-  o usa. Ações a distinguir na interface, sem ambiguidade:
-  - **orientar agora** (`session.steer`): o texto entra no turno em curso;
-  - **enfileirar**: a mensagem espera o fim do turno e sai como turno novo;
-  - **parar e enviar**: interrompe e manda em seguida;
-  - **parar** sozinho, como hoje.
-
-  Medir antes no 0.22.6, porque o contrato decide o que é possível:
-  - o que o `session.steer` faz de fato (quando é aplicado, se gera evento,
-    se falha fora de turno);
-  - o que acontece com `prompt.submit` durante um turno (recusa, fila no
-    servidor, ou turno concorrente); os frames já trazem `queued`,
-    `submission_id` e `user_row_ids`, que o app ignora hoje;
-  - se a fila deve morar no servidor ou no app. Fila local precisa
-    sobreviver a background e reconexão sem enviar duas vezes nem se perder,
-    e precisa poder ser editada ou cancelada antes de sair.
-
-  Na timeline, a mensagem enfileirada aparece com estado fiel ("na fila",
-  "enviada", "recusada") e nunca como resposta já entregue; o steer aparece
-  como intervenção dentro do turno. No fallback Runs, mostrar só o que o
-  contrato oferece (ver a pendência de steer em A94). `prompt.background`
-  segue bloqueado sem decisão. Critério de aceite: toque repetido, rede
-  instável, troca de conversa e retorno ao app não duplicam nem perdem
-  mensagem. Gestos e lugar dos controles saem do desenho de A105.
-
-- [~] **A79 Mostrar o erro do Parar.** Decidido pelo usuário em 2026-11-08:
-  por enquanto, só fazer a falha aparecer. Hoje `ChatController.stop()`
-  transforma a falha do interrupt em erro da resposta
-  (`_failCurrentAssistant`), e sai em silêncio quando não há `runId`. Passa a
-  mostrar o motivo no aviso flutuante que o composer já usa
-  (`_showComposerError`, um `SnackBar`), sem marcar a resposta como falha,
-  porque o turno pode continuar rodando. Fila e steer passaram para A106.
-
-  Implementado em 2026-11-09: o controller devolve o motivo e o composer o
-  mostra no `SnackBar`; `/stop` usa a mesma causa. Nem falha de interrupt nem
-  ausência de identificação encerram o streaming ou marcam a resposta como
-  falha. Regressões de controller e widget confirmam aviso e continuidade.
-  Falta o aceite em aparelho.
+  Falta aceitar os controles atuais em aparelho e implementar **Parar e enviar**
+  no pacote de A105. Validar que toque repetido, rede instável, troca de
+  conversa e retorno do segundo plano preservam a mensagem sem duplicá-la.
+  `prompt.background` segue pendente de decisão.
 
 ## Segurança e distribuição
 
-- [~] **A89 Encerrar gravação de áudio no lifecycle.** Cancelar recorder e
-  descartar temporários ao sair da tela ou colocar o app em background.
+- [~] **A104 Validar exportação de downloads no iOS.** Miguel confirmou o
+  download em 2026-12-05. Falta compilar em Mac e conferir exportação e
+  cancelamento no seletor Arquivos do iOS.
 
-  Implementado em 2026-11-08: a gravação é descartada (o `record` apaga o
-  arquivo no `cancel`) quando o app vai para `hidden`/`paused`, quando outra
-  rota cobre a conversa e quando o composer é descartado; a tela diz o motivo.
-  `inactive` não interrompe, porque o diálogo de permissão do microfone e a
-  cortina de notificações passam por ele. Falta conferir no aparelho que o
-  indicador de microfone do Android apaga ao sair do app.
 - [~] **A91 Confirmar a primeira host key SSH.** Exibir fingerprint e exigir
   confirmação consciente antes de confiar e persistir a chave.
 
@@ -218,24 +135,12 @@ hoje em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_ComposerSlot`,
   expor Markdown cru nem alterar trechos de código ou texto comum. Precisa de
   mensagens reais de exemplo do usuário.
 
-- [~] **A77 Atualizar a conversa ao sair e voltar ao app.** Ao retornar do
-  background ou reabrir o app, reconciliar a conversa selecionada com o
-  histórico/estado remoto antes de apresentá-la como atualizada, preservando
-  mensagens locais e o turno em curso.
-
-  Implementado em 2026-11-08: com turno ativo, a retomada que já existia
-  segue igual; sem turno, voltar ao app ou à rota do chat relê o histórico
-  (Dashboard quando pareado, senão API) e troca a timeline só se o servidor
-  estiver à frente. Não mexe com envio em andamento, cartão de aprovação ou
-  clarify, nem com outra conversa aberta no meio; não apaga envio local que
-  o servidor não tem; sem mudança não reescreve o estado; sem rede mantém a
-  tela. Falta aceite no aparelho (conversa continuada no desktop).
-
 - [~] **A94 Acompanhar o contrato do Hermes 0.22.5.** Implementado em
   2026-10-31. Falta: aceite no aparelho (folha de Modelo, Contexto e Skills
   contra o servidor real); relatar ao `hermes-agent` o `500` de `/v1/skills`
   (chamada com `include_editorial`); e decidir se o fallback Runs deve tratar
-  `clarify.request`/`/v1/runs/{id}/clarify` e steer.
+  `clarify.request`/`/v1/runs/{id}/clarify`. A orientação no fallback Runs
+  já entrou pelo A106 quando a API anuncia `run_steer`.
 
 - [!] **A42 Ícone e splash.** Aguarda arte ou direção visual aprovada pelos
   mantenedores. Não gerar nem substituir a identidade sem esse insumo.
@@ -341,12 +246,11 @@ atual de trabalho nem autorizar mudanças de infraestrutura:
   do assistant, e o histórico persistido não traz os frames (reabrir não
   inventa bloco). Relaciona-se com B14.
 
-- [~] **B0 Validar o live chat contra o runtime publicado.** Auditoria do
-  0.22.5 em
-  [tui-contrato-0.22.5-medido.md](../dashboard-api/tui-contrato-0.22.5-medido.md).
-  Falta: aceite no aparelho de que uma conversa concluída abre pelo histórico
-  do Dashboard, e validar o Mobile contra um gateway em session authority
-  quando houver um.
+- [~] **B0 Validar o live chat contra o runtime publicado.** A Webapp isolada
+  com session authority foi validada no emulador Android contra 0.23.5. O
+  adaptador legado foi validado contra `hermes serve` 0.23.5. Falta aceitar
+  os dois modos em aparelho físico, incluindo reabrir uma conversa concluída
+  pelo histórico do Dashboard. Roteiro em [USER_TESTING.md](USER_TESTING.md).
 
 - [ ] **B10 Tratar eventos novos do `0.20.1`.** Com A98 autorizado:
   `session.usage` como evento atualiza o mesmo indicador de contexto de A98,

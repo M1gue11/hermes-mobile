@@ -5,11 +5,13 @@ e evidências técnicas ficam em `docs/dashboard-api/` e no histórico Git.
 
 ## Prioridade atual
 
-1. Validar em aparelho as implementações recentes: A104, seleção múltipla de
-   A78, A79 e A92; roteiros em [USER_TESTING.md](USER_TESTING.md).
+1. Validar A92 e os fluxos recentes do gateway e da fila em aparelho. Conferir
+   também a exportação de downloads no iOS em Mac. Os roteiros estão em
+   [USER_TESTING.md](USER_TESTING.md).
 2. Medir o ciclo de vida real de B9 antes do refino no molde do Desktop.
 3. Preparar A105, com levantamento e desenho único da barra para aprovação:
-   voz com texto (A78), envio durante turno (A106) e indicador A98/B10.
+   voz com texto (A78), controles existentes e ação Parar e enviar (A106),
+   e indicador A98/B10.
 4. Retomar A42 quando houver arte ou direção visual aprovada para ícone e splash.
 
 ## Contratos de interface que permanecem ativos
