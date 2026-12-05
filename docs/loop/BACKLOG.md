@@ -57,6 +57,11 @@ O composer fica em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_Compos
   rascunho e anexos sobrevivem a cada transição, e o leitor de tela anuncia
   cada controle.
 
+  Rascunho já sobrevive à navegação enquanto o processo estiver vivo
+  (`chat_drafts_provider.dart`). Decidir separadamente se deve sobreviver ao
+  encerramento completo do app. Não gravar prompts não enviados em disco sem
+  definir retenção, descarte e privacidade; nunca restaurar por meio de reenvio.
+
 - [ ] **A78 Gravar voz com texto já digitado.** Seleção múltipla aceita por
   Miguel em 2026-12-05. No desenho de A105, manter o microfone acessível
   quando há texto e o envio como ação principal. A transcrição entra antes da
@@ -122,6 +127,9 @@ O composer fica em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_Compos
 - [ ] **A93 Preparar distribuição Android release.** Definir application ID,
   assinatura release sob custódia apropriada e canal de distribuição; não
   publicar APK release assinado com chave debug. O CI atual só constrói debug.
+  Conferir permissões, status bar e safe areas em aparelho. Empacotar fontes
+  e assets visuais críticos com licença/proveniência e verificar uma primeira
+  abertura sem rede: a interface não deve depender de baixar fontes.
 
 ## Produto e interface
 
@@ -133,6 +141,47 @@ O composer fica em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_Compos
   ficam legíveis e distinguíveis no streaming e ao reabrir a conversa, sem
   expor Markdown cru nem alterar trechos de código ou texto comum. Precisa de
   mensagens reais de exemplo do usuário.
+
+- [ ] **A111 Aplicar textura de papel no tema Manuscrito inteiro.** O
+  [vídeo do Thymer](https://x.com/wcools/status/1952708420051566602?s=20)
+  é referência de leitura, seleção fluida e material, não uma biblioteca a
+  embutir. O [protótipo HTML](../../design/Hermes.dc.html) usa grão fino e
+  variação tonal; no Flutter, `PaperTexture` acabou chapado depois de tentativas
+  com ruído gerado em tempo real e gradiente suave.
+
+  - Em branch experimental, comparar **chapado**, **fibra fina** e **fibra
+    com variação tonal**. Candidato: [Paper 001](https://ambientcg.com/a/Paper001)
+    ([CC0](https://docs.ambientcg.com/license/)), adaptado à paleta e preparado
+    como imagem repetível sem emendas. O [Paper Texture](https://shaders.paper.design/paper-texture)
+    e o [`PaperTextureView`](https://pub.dev/documentation/paper_shaders/latest/paper_shaders/PaperTextureView-class.html)
+    são alternativas para calibrar e exportar uma amostra estática, não
+    dependências de produção presumidas.
+  - Criar primitiva compartilhada com asset local e `DecorationImage` +
+    `ImageRepeat.repeat`, atrás do conteúdo. Cobrir fundos de tela, cabeçalhos,
+    lista de conversas, chat, cards, composer, menus, Ajustes, bottom sheets e
+    diálogos, com intensidades por superfície. Uma camada atrás do `Navigator`
+    não cobre superfícies opacas. Preservar texto, seleção, ripple, fotos,
+    código e sinalização de estados. Sem filtro global, ruído animado, troca
+    de renderer ou mudança de Gateway.
+  - Aceite: comparar com o fundo atual em chat, lista, Ajustes e sobreposições;
+    verificar telas estreitas, texto ampliado e teclado, sem emendas visíveis
+    nem cintilação ao rolar. Medir contraste sobre os pontos mais claros do
+    grão (`faint` sobre `surface` já é ~2,88:1 no fundo chapado; revisar onde
+    for texto funcional). Em Android físico, comparar UI/raster no Flutter
+    DevTools com o mesmo roteiro de chat longo, scroll, streaming e abertura
+    de sheet; capturas por si só não validam fluidez.
+
+- [ ] **A112 Criar baseline visual reproduzível da UI Flutter.** Reutilizar
+  o [showcase Markdown](../../assets/dev/obsidian_markdown_renderer_showcase.md)
+  e fixtures determinísticas para comparar capturas de chat, lista, composer
+  e sheets em larguras e escalas de texto representativas. Começar pelo
+  comparativo de A111 e pela regressão de seleção contínua em uma resposta
+  (parágrafo → lista → código) durante streaming; preservar a seleção, a
+  posição de leitura e a ordem do texto copiado. Capturas e diffs/goldens
+  determinísticos são o critério inicial; juiz visual local é opcional e
+  não substitui revisão em aparelho. Não reabrir o port Capacitor nem criar
+  uma fila separada de fidelidade visual ao Claude: a referência corrente de
+  Markdown é o Manuscrito/Obsidian, com regressões funcionais em A76.
 
 - [~] **A94 Acompanhar o contrato do Hermes 0.22.5.** Implementado em
   2026-10-31. Falta: aceite no aparelho (folha de Modelo, Contexto e Skills

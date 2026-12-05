@@ -62,6 +62,23 @@ a lista.
 5. Executar somente os casos afetados da fila em [USER_TESTING.md](USER_TESTING.md)
    e registrar o resultado no backlog antes de remover o roteiro aceito.
 
+## Ordem de ferramentas no chat live
+
+Execute em uma conversa de teste pelo transporte Dashboard/TUI, sem delegação.
+Peça ao agente cinco ciclos sequenciais com `terminal(date --iso-8601=ns)`
+e, somente entre ciclos, `terminal(sleep 2)`. Não paralelizar: são cinco
+timestamps intercalados com quatro esperas, nove chamadas no total. O intervalo
+real entre timestamps pode exceder dois segundos devido ao processamento.
+
+- Verificar que cada chamada aparece ao vivo na ordem certa e que cada saída
+  está associada à chamada correta, sem duplicação nem omissão.
+- Repetir passando por background/foreground durante um ciclo. O turno deve
+  reconciliar como concluído. Ao reabrir, conferir a ordem e os dados que o
+  histórico do servidor realmente persistiu, sem inventar progresso live.
+- A rotina valida sequência e associação de eventos, não autenticação, push
+  ou equivalência entre Dashboard/TUI e Runs/SSE. B0 e B9 ficam no
+  [backlog](BACKLOG.md); os aceites de cada versão, em [USER_TESTING.md](USER_TESTING.md).
+
 ## Segurança
 
 Nunca use `adb input text` para senha, chave, cookie ou ticket. Segredos não
