@@ -62,15 +62,14 @@ O composer fica em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_Compos
   quando há texto e o envio como ação principal. A transcrição entra antes da
   legenda. Validar que o texto é preservado após gravar ou cancelar.
 
-- [ ] **A106 Controles granulares de envio durante o turno.** Desde 2026-12-02
+- [~] **A106 Orientar e enfileirar mensagens durante o turno.** Desde 2026-12-02
   (commit `019d4d7`), a barra oferece **Orientar agora** para intervir no turno em
   curso e **Enfileirar mensagem** para iniciar outro turno depois. A fila fica
   no servidor com session authority e é reconciliada na reconexão. O fallback
   Runs oferece orientação quando anuncia `run_steer`. O contrato está no
   [mapeamento móvel](../dashboard-api/mobile-mapping.md).
 
-  Falta aceitar os controles atuais em aparelho e implementar **Parar e enviar**
-  no pacote de A105. Validar que toque repetido, rede instável, troca de
+  Falta validar em aparelho que toque repetido, rede instável, troca de
   conversa e retorno do segundo plano preservam a mensagem sem duplicá-la.
   `prompt.background` segue pendente de decisão.
 

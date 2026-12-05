@@ -10,8 +10,7 @@ e evidências técnicas ficam em `docs/dashboard-api/` e no histórico Git.
    [USER_TESTING.md](USER_TESTING.md).
 2. Medir o ciclo de vida real de B9 antes do refino no molde do Desktop.
 3. Preparar A105, com levantamento e desenho único da barra para aprovação:
-   voz com texto (A78), controles existentes e ação Parar e enviar (A106),
-   e indicador A98/B10.
+   voz com texto (A78), controles de envio (A106) e indicador A98/B10.
 4. Retomar A42 quando houver arte ou direção visual aprovada para ícone e splash.
 
 ## Contratos de interface que permanecem ativos
