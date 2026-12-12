@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:hermes_mobile/core/theme/hermes_tokens.dart';
 
 /// A29: peso e itálico têm de vir de uma **face real**.
@@ -9,11 +10,30 @@ import 'package:hermes_mobile/core/theme/hermes_tokens.dart';
 /// isso que deixava o app mais leve que o mock do design.
 void main() {
   // `testWidgets`, e não `test`, porque resolver uma face dispara a busca do
-  // arquivo pelo `ServicesBinding`. O que se examina aqui é o **nome da
-  // família** que cada face recebe, decidido localmente; o arquivo em si não
-  // chega no ambiente de teste, e é o binding de widget que absorve isso.
+  // arquivo empacotado pelo ServicesBinding.
   TestWidgetsFlutterBinding.ensureInitialized();
   HermesTokens tokens() => HermesTokens.forAtmosphere(Atmosphere.manuscrito);
+
+  testWidgets('todas as faces usadas no app carregam offline', (tester) async {
+    final runtimeFetching = GoogleFonts.config.allowRuntimeFetching;
+    GoogleFonts.config.allowRuntimeFetching = false;
+    addTearDown(
+      () => GoogleFonts.config.allowRuntimeFetching = runtimeFetching,
+    );
+    await tester.runAsync(() async {
+      final t = tokens();
+      await GoogleFonts.pendingFonts([
+        t.serif,
+        t.serifIn(FontWeight.w400, italic: true),
+        t.serifIn(FontWeight.w500),
+        t.serifIn(FontWeight.w500, italic: true),
+        t.serifIn(FontWeight.w600),
+        t.mono,
+        t.monoIn(FontWeight.w400, italic: true),
+        t.monoIn(FontWeight.w500),
+      ]);
+    });
+  });
 
   testWidgets('cada peso da serifa é uma família própria', (tester) async {
     final t = tokens();
@@ -26,7 +46,9 @@ void main() {
     );
   });
 
-  testWidgets('o itálico é outra face, não uma inclinação da regular', (tester) async {
+  testWidgets('o itálico é outra face, não uma inclinação da regular', (
+    tester,
+  ) async {
     final t = tokens();
     expect(
       t.serifIn(FontWeight.w400, italic: true).fontFamily,
@@ -38,7 +60,9 @@ void main() {
     );
   });
 
-  testWidgets('a armadilha: copyWith de peso não troca de face', (tester) async {
+  testWidgets('a armadilha: copyWith de peso não troca de face', (
+    tester,
+  ) async {
     // Este é o defeito, escrito como teste para que ninguém o reintroduza sem
     // ver por quê. O `copyWith` muda o número pedido e mantém a família que só
     // contém a regular, então o motor cai no peso 400 ou engrossa sozinho.

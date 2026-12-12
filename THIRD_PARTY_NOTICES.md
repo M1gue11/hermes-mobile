@@ -34,7 +34,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-As licenças de dependências obtidas pelo gerenciador de pacotes e de fontes
-carregadas por `google_fonts` continuam regidas pelas respectivas fontes e
-pacotes. Segundo o mantenedor, os ícones e imagens/splash do app foram criados
-por ele com Claude Design e estão sob a licença do projeto.
+## Fontes incluídas na APK
+
+Newsreader e JetBrains Mono são distribuídas sob a SIL Open Font License 1.1.
+Os arquivos em `assets/fonts/` são as variantes estáticas originais do CDN do
+Google Fonts, conferidas pelos hashes SHA-256 declarados no `google_fonts`
+8.1.0. As licenças acompanham as fontes nos assets e nos avisos do app.
+
+- [Newsreader — licença original](https://github.com/google/fonts/blob/main/ofl/newsreader/OFL.txt)
+- [JetBrains Mono — licença original](https://github.com/google/fonts/blob/main/ofl/jetbrainsmono/OFL.txt)
+
+As demais dependências obtidas pelo gerenciador de pacotes mantêm suas próprias
+licenças. Os ícones, imagens e a tela de abertura foram criados pelo mantenedor
+com Claude Design e estão sob a licença do projeto.

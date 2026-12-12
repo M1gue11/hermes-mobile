@@ -167,21 +167,26 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('composer-attach')));
     await tester.pump();
-    // Com anexo e sem texto, o microfone continua disponível.
-    await tester.tap(find.byKey(const ValueKey('composer-record')));
+    final input = find.byType(TextField).last;
+    final record = find.byKey(const ValueKey('composer-record'));
+    const draft = 'Compare os dois.';
+    await tester.enterText(input, draft);
+    await tester.pump();
+
+    await tester.tap(record);
+    await tester.pump();
+    await tester.tap(find.text('Cancelar'));
+    await tester.pump();
+    expect(tester.widget<TextField>(input).controller!.text, draft);
+    expect(find.text('voz.m4a'), findsNothing);
+
+    await tester.tap(record);
     await tester.pump();
     await tester.tap(find.byTooltip('Concluir gravação'));
     await tester.pump();
+    expect(tester.widget<TextField>(input).controller!.text, draft);
     expect(find.text('relatorio.pdf'), findsOneWidget);
     expect(find.text('voz.m4a'), findsOneWidget);
-
-    await tester.enterText(find.byType(TextField).last, 'Compare os dois.');
-    await tester.pump();
-    expect(
-      find.byKey(const ValueKey('composer-record')),
-      findsNothing,
-      reason: 'com texto, a ação da vez é enviar',
-    );
     await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
     for (var index = 0; index < 12; index++) {
       await tester.pump(const Duration(milliseconds: 60));
@@ -200,6 +205,9 @@ void main() {
   testWidgets('grava, conclui e deixa a voz pronta no composer', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final source = _WidgetAttachmentSource();
     await tester.pumpWidget(
       ProviderScope(
@@ -211,7 +219,16 @@ void main() {
             _WidgetGatewayRepository(),
           ),
         ],
-        child: MaterialApp(theme: AppTheme.build(), home: const ChatScreen()),
+        child: MaterialApp(
+          theme: AppTheme.build(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(1.8)),
+            child: child!,
+          ),
+          home: const ChatScreen(),
+        ),
       ),
     );
     await tester.pump();
@@ -220,6 +237,7 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('composer-recording')), findsOneWidget);
     expect(find.textContaining('GRAVANDO'), findsOneWidget);
+    expect(find.byTooltip('Cancelar gravação'), findsOneWidget);
 
     // A43: as faixas empilhadas da barra são a mesma superfície em estados
     // diferentes, então têm de ter o mesmo raio e a mesma grade. Antes a

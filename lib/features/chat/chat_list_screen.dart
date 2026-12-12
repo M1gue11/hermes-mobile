@@ -190,80 +190,15 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(22, 12, 22, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      width: 6,
-                                      height: 6,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: gateway == _Gateway.online
-                                            ? tokens.positive
-                                            : tokens.faint,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 7),
-                                    Text(
-                                      'GATEWAY · ${gateway.rotulo}',
-                                      style: tokens.mono.copyWith(
-                                        fontSize: 10.5,
-                                        letterSpacing: 2.2,
-                                        color: tokens.faint,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  'Conversas',
-                                  style: tokens
-                                      .serifIn(FontWeight.w500)
-                                      .copyWith(
-                                        fontSize: 33,
-                                        height: 1,
-                                        color: tokens.ink,
-                                      ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          // A32: a máquina que roda o Hermes, alcançável da
-                          // primeira tela, sem passar por Ajustes.
-                          _CircleButton(
-                            key: const ValueKey('botao-maquina'),
-                            icon: Icons.terminal,
-                            filled: false,
-                            onTap: () => context.push('/maquina'),
-                          ),
-                          const SizedBox(width: 9),
-                          _CircleButton(
-                            icon: Icons.settings_outlined,
-                            filled: false,
-                            onTap: () => showSettingsSheet(
-                              context,
-                              ref,
-                              canEditConnections: widget.canEditConnections,
-                            ),
-                          ),
-                          const SizedBox(width: 9),
-                          _CircleButton(
-                            icon: Icons.add,
-                            filled: true,
-                            onTap: _newChat,
-                          ),
-                        ],
-                      ),
-                    ],
+                  child: _ConversationListHeader(
+                    gateway: gateway,
+                    onMachine: () => context.push('/maquina'),
+                    onSettings: () => showSettingsSheet(
+                      context,
+                      ref,
+                      canEditConnections: widget.canEditConnections,
+                    ),
+                    onNewChat: _newChat,
                   ),
                 ),
                 Expanded(
@@ -1195,7 +1130,115 @@ class _EmptyConversationList extends StatelessWidget {
   }
 }
 
+class _ConversationListHeader extends StatelessWidget {
+  const _ConversationListHeader({
+    required this.gateway,
+    required this.onMachine,
+    required this.onSettings,
+    required this.onNewChat,
+  });
+
+  final _Gateway gateway;
+  final VoidCallback onMachine;
+  final VoidCallback onSettings;
+  final VoidCallback onNewChat;
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = 9.0;
+    const actionsWidth = _CircleButton.extent * 3 + gap * 2;
+    const title = 'Conversas';
+    final tokens = HermesTokens.of(context);
+    final titleStyle = tokens
+        .serifIn(FontWeight.w500)
+        .copyWith(fontSize: 33, height: 1, color: tokens.ink);
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: gateway == _Gateway.online
+                    ? tokens.positive
+                    : tokens.faint,
+              ),
+            ),
+            const SizedBox(width: 7),
+            Flexible(
+              child: Text(
+                'GATEWAY · ${gateway.rotulo}',
+                style: tokens.mono.copyWith(
+                  fontSize: 10.5,
+                  letterSpacing: 2.2,
+                  color: tokens.dim,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(title, style: titleStyle),
+        ),
+      ],
+    );
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _CircleButton(
+          key: const ValueKey('botao-maquina'),
+          icon: Icons.terminal,
+          filled: false,
+          onTap: onMachine,
+        ),
+        const SizedBox(width: gap),
+        _CircleButton(
+          icon: Icons.settings_outlined,
+          filled: false,
+          onTap: onSettings,
+        ),
+        const SizedBox(width: gap),
+        _CircleButton(icon: Icons.add, filled: true, onTap: onNewChat),
+      ],
+    );
+    final titleWidth = TextPainter.computeWidth(
+      text: TextSpan(text: title, style: titleStyle),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (titleWidth + actionsWidth + gap > constraints.maxWidth) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              heading,
+              const SizedBox(height: gap),
+              actions,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(child: heading),
+            const SizedBox(width: gap),
+            actions,
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _CircleButton extends StatelessWidget {
+  static const extent = 48.0;
   const _CircleButton({
     super.key,
     required this.icon,
@@ -1221,8 +1264,8 @@ class _CircleButton extends StatelessWidget {
       pressedOverlayColor: tokens.accent.withValues(alpha: 0.12),
       borderRadius: BorderRadius.circular(999),
       child: Container(
-        width: 48,
-        height: 48,
+        width: extent,
+        height: extent,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: filled ? tokens.accent : tokens.bg2,

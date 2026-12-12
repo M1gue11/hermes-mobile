@@ -1,5 +1,8 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_mobile/core/theme/app_theme.dart';
@@ -269,6 +272,59 @@ void main() {
     },
   );
 
+  testWidgets('copia seleção entre blocos mesmo enquanto a resposta cresce', (
+    tester,
+  ) async {
+    const content =
+        'Início do parágrafo.\n\n'
+        '- Item selecionado.\n\n'
+        '```text\nCódigo selecionado.\n```\n\n';
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map<Object?, Object?>)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await _montar(tester, '${content}Ainda escrevendo');
+    final start = _paragrafoCom(tester, 'Início do parágrafo.');
+    final end = _paragrafoCom(tester, 'Código selecionado.');
+    final selection = await tester.startGesture(
+      start.localToGlobal(Offset(0, start.size.height / 2)),
+      kind: PointerDeviceKind.mouse,
+    );
+    await selection.moveTo(
+      end.localToGlobal(Offset(end.size.width, end.size.height / 2)),
+    );
+    await selection.up();
+    await tester.pump();
+
+    final viewport = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    final offset = viewport.pixels;
+    await _montar(tester, '${content}Ainda escrevendo a próxima ideia.');
+    expect(viewport.pixels, offset);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(
+      copied,
+      matches(
+        RegExp(
+          r'Início do parágrafo\.[\s\S]*Item selecionado\.[\s\S]*Código selecionado\.',
+        ),
+      ),
+    );
+    expect(copied, isNot(contains('Ainda escrevendo')));
+  });
   testWidgets('turno ainda sem texto mostra só a marca', (tester) async {
     await _montar(tester, '');
     expect(find.byKey(_marca), findsOneWidget);

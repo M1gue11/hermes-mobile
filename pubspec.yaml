@@ -97,6 +97,7 @@ flutter:
 
   assets:
     - assets/dev/obsidian_markdown_renderer_showcase.md
+    - assets/fonts/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

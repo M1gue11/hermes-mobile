@@ -151,6 +151,7 @@ class _HermesMarkdownState extends State<HermesMarkdown> {
     }
 
     final data = _prepareObsidianMarkdown(widget.data);
+    final hasSelectionArea = SelectionContainer.maybeOf(context) != null;
     final assinatura = Object.hash(
       tempero,
       data,
@@ -158,6 +159,7 @@ class _HermesMarkdownState extends State<HermesMarkdown> {
       _secando,
       widget.spinner,
       widget.persona.displayName,
+      hasSelectionArea,
     );
     final anterior = _desenho;
     if (anterior != null && assinatura == _assinatura) return anterior;
@@ -208,12 +210,11 @@ class _HermesMarkdownState extends State<HermesMarkdown> {
       );
     }
 
-    final desenho = SelectionArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: filhos,
-      ),
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: filhos,
     );
+    final desenho = hasSelectionArea ? body : SelectionArea(child: body);
     _desenho = desenho;
     _assinatura = assinatura;
     return desenho;

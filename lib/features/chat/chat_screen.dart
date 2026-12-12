@@ -44,6 +44,27 @@ import 'widgets/sheets.dart';
 
 enum _BusySendAction { steer, enqueue, stop }
 
+Future<T?> _showComposerMenu<T>(
+  BuildContext anchor,
+  List<PopupMenuEntry<T>> items,
+) {
+  final box = anchor.findRenderObject()! as RenderBox;
+  final overlay =
+      Navigator.of(anchor).overlay!.context.findRenderObject()! as RenderBox;
+  final tokens = HermesTokens.of(anchor);
+  final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
+  return showMenu<T>(
+    context: anchor,
+    position: RelativeRect.fromSize(origin & box.size, overlay.size),
+    color: tokens.surface,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+      side: BorderSide(color: tokens.line),
+    ),
+    items: items,
+  );
+}
+
 /// Tela de conversa com o agente. Mostra a thread (raciocínio + tools + texto),
 /// o composer e a barra de streaming. Lê tudo do [ChatController].
 class ChatScreen extends ConsumerStatefulWidget {
@@ -75,6 +96,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   ApprovalChoice? _approvalInFlight;
   String? _clarificationInFlight;
   Timer? _recordingTimer;
+  var _recordingVisibilityEpoch = 0;
   var _recordingElapsed = Duration.zero;
   String? _draftSessionId;
   var _restoringDraft = false;
@@ -317,45 +339,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final draft = _input.text;
     if (sessionId == null || !controller.canSteer || _busySending) return;
 
-    final box = anchor.findRenderObject()! as RenderBox;
-    final overlay =
-        Navigator.of(anchor).overlay!.context.findRenderObject()! as RenderBox;
     final tokens = HermesTokens.of(anchor);
-    final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
-    final action = await showMenu<_BusySendAction>(
-      context: anchor,
-      position: RelativeRect.fromSize(origin & box.size, overlay.size),
-      color: tokens.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: tokens.line),
+    final action = await _showComposerMenu<_BusySendAction>(anchor, [
+      _busySendItem(
+        tokens,
+        _BusySendAction.steer,
+        Icons.alt_route_rounded,
+        'Orientar agora',
+        'Acrescenta uma orientação ao turno em andamento',
       ),
-      items: [
+      if (controller.canEnqueue)
         _busySendItem(
           tokens,
-          _BusySendAction.steer,
-          Icons.alt_route_rounded,
-          'Orientar agora',
-          'Acrescenta uma orientação ao turno em andamento',
+          _BusySendAction.enqueue,
+          Icons.schedule_rounded,
+          'Enfileirar mensagem',
+          'Envia em um novo turno quando chegar a vez',
         ),
-        if (controller.canEnqueue)
-          _busySendItem(
-            tokens,
-            _BusySendAction.enqueue,
-            Icons.schedule_rounded,
-            'Enfileirar mensagem',
-            'Envia em um novo turno quando chegar a vez',
-          ),
-        if (canStop)
-          _busySendItem(
-            tokens,
-            _BusySendAction.stop,
-            Icons.stop_rounded,
-            'Parar a resposta',
-            'Interrompe o turno em andamento',
-          ),
-      ],
-    );
+      if (canStop)
+        _busySendItem(
+          tokens,
+          _BusySendAction.stop,
+          Icons.stop_rounded,
+          'Parar a resposta',
+          'Interrompe o turno em andamento',
+        ),
+    ]);
     if (!mounted || action == null || _busySending) return;
     final chat = ref.read(chatControllerProvider);
     if (chat.sessionId != sessionId ||
@@ -600,8 +609,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (mounted) setState(() => _recordingElapsed = Duration.zero);
       return;
     }
+    final visibilityEpoch = _recordingVisibilityEpoch;
     await controller.startRecording();
     if (!mounted || !ref.read(attachmentComposerControllerProvider).recording) {
+      return;
+    }
+    if (visibilityEpoch != _recordingVisibilityEpoch || !_routeVisible) {
+      _interruptRecording();
       return;
     }
     setState(() => _recordingElapsed = Duration.zero);
@@ -615,6 +629,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// A89: gravação não sobrevive à conversa sair da tela.
   void _interruptRecording() {
+    _recordingVisibilityEpoch++;
     if (!ref.read(attachmentComposerControllerProvider).recording) return;
     _recordingTimer?.cancel();
     unawaited(
@@ -811,29 +826,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _threadScroll.recordArrivals(arrived);
     });
 
-    return Scaffold(
-      body: Stack(
+    Widget buildBody(BuildContext context, BoxConstraints constraints) {
+      final availableHeight =
+          constraints.maxHeight - MediaQuery.paddingOf(context).vertical;
+      final compactComposer = availableHeight < 400;
+      final minimalComposer = availableHeight < 260;
+      // Em paisagem, o teclado pode deixar menos que a altura de duas
+      // faixas de toque. O cabeçalho volta quando o teclado é recolhido.
+      final showHeader = availableHeight >= 136;
+      return Stack(
         children: [
           const Positioned.fill(child: PaperTexture()),
           SafeArea(
             child: Column(
               children: [
-                _TopBar(
-                  title: state.title,
-                  subtitle: connectionLabel,
-                  onBack: () => context.pop(),
-                  onDetails:
-                      state.sessionId != null && !state.openingConversation
-                      ? _showDetails
-                      : null,
-                  searching: _searching,
-                  onSearch: _toggleSearch,
-                  onOperations: () => showHermesOperationsSheet(
-                    context,
-                    ref,
-                    canEditConnections: widget.canEditConnections,
+                if (showHeader)
+                  _TopBar(
+                    compact: compactComposer,
+                    title: state.title,
+                    subtitle: connectionLabel,
+                    onBack: () => context.pop(),
+                    onDetails:
+                        state.sessionId != null && !state.openingConversation
+                        ? _showDetails
+                        : null,
+                    searching: _searching,
+                    onSearch: _toggleSearch,
+                    onOperations: () => showHermesOperationsSheet(
+                      context,
+                      ref,
+                      canEditConnections: widget.canEditConnections,
+                    ),
                   ),
-                ),
                 ClipRect(
                   child: AnimatedAlign(
                     duration: motionOf(context, HermesMotion.revelar),
@@ -879,6 +903,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             state.pendingClarification == null
                       ? _EmptyState(spinner: spinner, persona: persona)
                       : ChatThreadView(
+                          key: ValueKey(state.sessionId),
                           messageCount: state.messages.length,
                           scroll: _threadScroll,
                           onJumpToEnd: _resumeFollowing,
@@ -896,7 +921,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           ),
                         ),
                 ),
-                if (!_commandSuggestionsDismissed &&
+                if (!minimalComposer &&
+                    !(compactComposer &&
+                        (attachmentState.attachments.isNotEmpty ||
+                            state.pendingGatewayPrompts.any(
+                              (prompt) => prompt.isQueued,
+                            ))) &&
+                    !_commandSuggestionsDismissed &&
                     !commandState.busy &&
                     !attachmentState.recording &&
                     state.pendingApproval == null &&
@@ -912,7 +943,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     onDismiss: () =>
                         setState(() => _commandSuggestionsDismissed = true),
                   ),
-                if (commandState.busy)
+                if (showHeader && commandState.busy)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
                     child: Semantics(
@@ -936,64 +967,72 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       ),
                     ),
                   ),
-                _Composer(
-                  input: _input,
-                  focusNode: _composerFocus,
-                  streaming: state.streaming,
-                  queuedPrompts: state.pendingGatewayPrompts
-                      .where((prompt) => prompt.isQueued)
-                      .toList(),
-                  canSteer: _chatController?.canSteer ?? false,
-                  busySending: _busySending,
-                  conversationReady:
-                      !state.openingConversation &&
-                      !commandState.busy &&
-                      !_commandSubmitting &&
-                      state.conversationLoadFailure == null,
-                  attachments: attachmentState.attachments,
-                  attachmentBusy: attachmentState.busy,
-                  attachmentError: attachmentState.error,
-                  recording: attachmentState.recording,
-                  recordingElapsed: _recordingElapsed,
-                  // Com aprovação pendente o Hermes está parado esperando a
-                  // decisão. Deixar cancelar aqui daria duas saídas para o mesmo
-                  // impasse; a recusa no card é a saída explícita.
-                  canStop:
-                      canStop &&
-                      state.pendingApproval == null &&
-                      state.pendingClarification == null,
-                  awaitingApproval:
-                      state.pendingApproval != null ||
-                      state.pendingClarification != null,
-                  modelLabel: shortModelLabel(state.modelId),
-                  promptHint: persona.composerHint,
-                  onSend: _send,
-                  onBusySend: _openBusySendMenu,
-                  onAttach: () => ref
-                      .read(attachmentComposerControllerProvider.notifier)
-                      .pickFile(),
-                  onRemoveAttachment: (id) => ref
-                      .read(attachmentComposerControllerProvider.notifier)
-                      .remove(id),
-                  onToggleRecording: _toggleRecording,
-                  onCancelRecording: _cancelRecording,
-                  onDismissAttachmentError: () => ref
-                      .read(attachmentComposerControllerProvider.notifier)
-                      .clearError(),
-                  onStop: _stop,
-                  onOpenModel: () => showModelSheet(context, ref),
-                  onOpenResources: () => showChatResourcesSheet(
-                    context,
-                    ref,
-                    onCommands: _openCommands,
+                if (!minimalComposer || !_searching)
+                  _Composer(
+                    compact: compactComposer,
+                    minimal: minimalComposer,
+                    maxDraftHeight: showHeader
+                        ? availableHeight * (minimalComposer ? .34 : .28)
+                        : availableHeight - 16,
+                    input: _input,
+                    focusNode: _composerFocus,
+                    streaming: state.streaming,
+                    queuedPrompts: state.pendingGatewayPrompts
+                        .where((prompt) => prompt.isQueued)
+                        .toList(),
+                    canSteer: _chatController?.canSteer ?? false,
+                    busySending: _busySending,
+                    conversationReady:
+                        !state.openingConversation &&
+                        !commandState.busy &&
+                        !_commandSubmitting &&
+                        state.conversationLoadFailure == null,
+                    attachments: attachmentState.attachments,
+                    attachmentBusy: attachmentState.busy,
+                    attachmentError: attachmentState.error,
+                    recording: attachmentState.recording,
+                    recordingElapsed: _recordingElapsed,
+                    // Com aprovação pendente o Hermes está parado esperando a
+                    // decisão. Deixar cancelar aqui daria duas saídas para o mesmo
+                    // impasse; a recusa no card é a saída explícita.
+                    canStop:
+                        canStop &&
+                        state.pendingApproval == null &&
+                        state.pendingClarification == null,
+                    awaitingApproval:
+                        state.pendingApproval != null ||
+                        state.pendingClarification != null,
+                    modelLabel: shortModelLabel(state.modelId),
+                    promptHint: persona.composerHint,
+                    onSend: _send,
+                    onBusySend: _openBusySendMenu,
+                    onAttach: () => ref
+                        .read(attachmentComposerControllerProvider.notifier)
+                        .pickFile(),
+                    onRemoveAttachment: (id) => ref
+                        .read(attachmentComposerControllerProvider.notifier)
+                        .remove(id),
+                    onToggleRecording: _toggleRecording,
+                    onCancelRecording: _cancelRecording,
+                    onDismissAttachmentError: () => ref
+                        .read(attachmentComposerControllerProvider.notifier)
+                        .clearError(),
+                    onStop: _stop,
+                    onOpenModel: () => showModelSheet(context, ref),
+                    onOpenResources: () => showChatResourcesSheet(
+                      context,
+                      ref,
+                      onCommands: _openCommands,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
         ],
-      ),
-    );
+      );
+    }
+
+    return Scaffold(body: LayoutBuilder(builder: buildBody));
   }
 
   /// Responde a um pedido de aprovação e mostra a recusa, se houver.
@@ -1179,6 +1218,7 @@ class _Tail extends StatelessWidget {
 /// o estado global. Uma barra deslizando aqui era a terceira animação da tela.
 class _TopBar extends StatelessWidget {
   const _TopBar({
+    required this.compact,
     required this.title,
     required this.subtitle,
     required this.onBack,
@@ -1188,6 +1228,7 @@ class _TopBar extends StatelessWidget {
     this.onDetails,
   });
 
+  final bool compact;
   final String title;
   final String subtitle;
   final VoidCallback onBack;
@@ -1199,6 +1240,10 @@ class _TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = HermesTokens.of(context);
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final largerTitle = MediaQuery.textScalerOf(context).scale(16.5) > 21;
+    final needsTitleSpace =
+        viewportWidth < 360 || (viewportWidth < 440 && largerTitle);
     return Container(
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: t.line)),
@@ -1206,11 +1251,14 @@ class _TopBar extends StatelessWidget {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
+            padding: EdgeInsets.symmetric(
+              horizontal: 6,
+              vertical: compact ? 0 : 8,
+            ),
             child: Row(
               children: [
                 SizedBox(
-                  width: 96,
+                  width: needsTitleSpace ? 48 : 96,
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: IconButton(
@@ -1260,17 +1308,18 @@ class _TopBar extends StatelessWidget {
                                 ),
                             ],
                           ),
-                          const SizedBox(height: 1),
-                          Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.mono.copyWith(
-                              fontSize: 10,
-                              color: t.dim,
-                              letterSpacing: 0.4,
+                          if (!compact) const SizedBox(height: 1),
+                          if (!compact)
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.mono.copyWith(
+                                fontSize: 10,
+                                color: t.dim,
+                                letterSpacing: 0.4,
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),
@@ -1429,6 +1478,9 @@ class _ConversationSearchBar extends StatelessWidget {
 
 class _Composer extends StatelessWidget {
   const _Composer({
+    required this.compact,
+    required this.minimal,
+    required this.maxDraftHeight,
     required this.input,
     required this.focusNode,
     required this.streaming,
@@ -1457,6 +1509,9 @@ class _Composer extends StatelessWidget {
     required this.onOpenResources,
   });
 
+  final bool compact;
+  final bool minimal;
+  final double maxDraftHeight;
   final TextEditingController input;
   final FocusNode focusNode;
   final bool streaming;
@@ -1518,62 +1573,59 @@ class _Composer extends StatelessWidget {
         conversationReady && !streaming && !awaitingApproval && !attachmentBusy;
 
     final podeAnexar = canCompose && !recording;
-    // Com texto digitado a ação da vez é enviar, e duas ofertas no mesmo canto
-    // disputam o dedo. Anexo não esconde o microfone (A78): arquivo e voz
-    // seguem no mesmo turno, a voz como transcrição antes da legenda.
-    final mostrarMicrofone =
-        conversationReady && !streaming && !hasText && !recording;
+    final mostrarMicrofone = conversationReady && !streaming && !recording;
 
     return Container(
       // Sem folga no topo: a faixa das pastilhas já carrega a sua, por dentro
       // do alvo de toque de 48. Ver [_alvoDeToque].
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+      padding: EdgeInsets.fromLTRB(14, compact ? 4 : 0, 14, compact ? 4 : 14),
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: t.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          LayoutBuilder(
-            builder: (context, constraints) => Wrap(
-              spacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                HermesChip(
-                  icon: Icons.smart_toy_outlined,
-                  label: modelLabel,
-                  selected: true,
-                  minTapHeight: _alvoDeToque,
-                  maxLabelWidth: constraints.maxWidth - 48,
-                  onTap: onOpenModel,
-                ),
-                HermesChip(
-                  key: const ValueKey('composer-resources'),
-                  icon: Icons.tune_rounded,
-                  label: 'Recursos',
-                  minTapHeight: _alvoDeToque,
-                  onTap: onOpenResources,
-                ),
-                // A32: a máquina que roda o agente fica a um toque de onde se
-                // fala com ele, porque as duas coisas se misturam no uso.
-                HermesChip(
-                  key: const ValueKey('chip-maquina'),
-                  icon: Icons.terminal,
-                  label: 'Máquina',
-                  minTapHeight: _alvoDeToque,
-                  onTap: () => context.push('/maquina'),
-                ),
-              ],
+          if (!compact)
+            LayoutBuilder(
+              builder: (context, constraints) => Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  HermesChip(
+                    icon: Icons.smart_toy_outlined,
+                    label: modelLabel,
+                    selected: true,
+                    minTapHeight: _alvoDeToque,
+                    maxLabelWidth: constraints.maxWidth - 48,
+                    onTap: onOpenModel,
+                  ),
+                  HermesChip(
+                    key: const ValueKey('composer-resources'),
+                    icon: Icons.tune_rounded,
+                    label: 'Recursos',
+                    minTapHeight: _alvoDeToque,
+                    onTap: onOpenResources,
+                  ),
+                  // A32: a máquina que roda o agente fica a um toque de onde se
+                  // fala com ele, porque as duas coisas se misturam no uso.
+                  HermesChip(
+                    key: const ValueKey('chip-maquina'),
+                    icon: Icons.terminal,
+                    label: 'Máquina',
+                    minTapHeight: _alvoDeToque,
+                    onTap: () => context.push('/maquina'),
+                  ),
+                ],
+              ),
             ),
-          ),
-          if (queuedPrompts.isNotEmpty) ...[
-            _ComposerQueue(prompts: queuedPrompts),
+          if (queuedPrompts.isNotEmpty && !minimal) ...[
+            _ComposerQueue(prompts: queuedPrompts, showPreviews: !compact),
             const SizedBox(height: _folgaEntreFaixas),
           ],
           // A folga acima de cada bloco opcional é a sobra do alvo de toque da
           // faixa anterior; a de baixo é explícita. Assim a barra tem o mesmo
           // respiro com e sem anexo, gravação ou aviso.
-          if (attachments.isNotEmpty) ...[
+          if (attachments.isNotEmpty && !minimal) ...[
             _ComposerAttachmentStrip(
               attachments: attachments,
               busy: attachmentBusy,
@@ -1587,139 +1639,212 @@ class _Composer extends StatelessWidget {
               onStop: onToggleRecording,
               onCancel: onCancelRecording,
             ),
-            const SizedBox(height: _folgaEntreFaixas),
+            if (!compact) const SizedBox(height: _folgaEntreFaixas),
           ],
-          if (attachmentError != null) ...[
+          if (attachmentError != null && !compact) ...[
             _ComposerError(
               message: attachmentError!,
               onDismiss: onDismissAttachmentError,
             ),
             const SizedBox(height: _folgaEntreFaixas),
           ],
-          _ComposerSurface(
-            key: const ValueKey('composer-field'),
-            child: Row(
-              // `align-items:flex-end` do desenho. Sem isto, um campo de cinco
-              // linhas deixa os botões boiando no meio do bloco de texto, longe
-              // da linha que está sendo escrita.
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                _ComposerButton(
-                  key: const ValueKey('composer-attach'),
-                  icon: Icons.add_rounded,
-                  tooltip: 'Anexar arquivo',
-                  foreground: podeAnexar ? t.dim : t.faint,
-                  onTap: podeAnexar ? onAttach : null,
-                ),
-                // Sem folga externa: o campo do Material já se dá um mínimo de
-                // 48, o mesmo alvo de toque das caixas ao lado, então ele
-                // centra sozinho na linha. Medido: somar folga aqui inchava a
-                // linha para 69px e deixava o texto 13px acima dos botões.
-                Expanded(
-                  child: TextField(
-                    controller: input,
-                    focusNode: focusNode,
-                    minLines: 1,
-                    maxLines: 5,
-                    keyboardType: TextInputType.multiline,
-                    textInputAction: TextInputAction.newline,
-                    style: t.serif.copyWith(fontSize: 16, color: t.ink),
-                    cursorColor: t.accent,
-                    // Com aprovação pendente a run está bloqueada: digitar
-                    // outra mensagem só criaria a ilusão de que ela seria
-                    // atendida.
-                    enabled:
-                        conversationReady &&
-                        !awaitingApproval &&
-                        !attachmentBusy &&
-                        !recording,
-                    decoration: InputDecoration(
-                      isCollapsed: true,
-                      border: InputBorder.none,
-                      // A folga de baixo é o que decide onde a linha sendo
-                      // escrita cai, porque um campo colapsado alinha o
-                      // conteúdo pela base.
-                      //
-                      // **Não meça isto pelo centro da caixa do texto.** A
-                      // caixa tem a altura da linha e inclui o espaço do
-                      // descendente, que as letras quase não ocupam, então a
-                      // tinta fica uns 4px acima do centro dela. Medindo o
-                      // centro da caixa cheguei a 12 aqui, e no aparelho o
-                      // texto saiu visivelmente alto; foi o usuário quem
-                      // apontou.
-                      //
-                      // Com 6, medido na tinta da captura a 3x: o `+` centra em
-                      // 2797, o microfone em 2795,5, o enviar em 2797, e o
-                      // texto em 2803. Dois pixels lógicos de diferença, que é
-                      // o mesmo que alinhado.
-                      contentPadding: const EdgeInsets.symmetric(vertical: 6),
-                      hintText: !conversationReady
-                          ? 'A conversa ainda não está disponível…'
-                          : awaitingApproval
-                          ? 'Aguardando sua decisão acima…'
-                          : recording
-                          ? 'Gravando mensagem de voz…'
-                          : attachmentBusy
-                          ? 'Preparando anexos…'
-                          : promptHint,
-                      hintStyle: t.serif.copyWith(fontSize: 16, color: t.faint),
+          if (!compact || !recording)
+            _ComposerSurface(
+              key: const ValueKey('composer-field'),
+              child: Row(
+                // `align-items:flex-end` do desenho. Sem isto, um campo de cinco
+                // linhas deixa os botões boiando no meio do bloco de texto, longe
+                // da linha que está sendo escrita.
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (compact)
+                    Builder(
+                      builder: (anchor) => _ComposerButton(
+                        icon: Icons.add_rounded,
+                        tooltip: attachmentError == null
+                            ? 'Opções da mensagem'
+                            : 'Opções da mensagem. Há um aviso',
+                        foreground: attachmentError == null
+                            ? t.dim
+                            : t.accentInk,
+                        onTap: () => _openComposerActions(
+                          context,
+                          anchor,
+                          canAttach: podeAnexar,
+                        ),
+                      ),
+                    )
+                  else
+                    _ComposerButton(
+                      key: const ValueKey('composer-attach'),
+                      icon: Icons.add_rounded,
+                      tooltip: 'Anexar arquivo',
+                      foreground: podeAnexar ? t.dim : t.faint,
+                      onTap: podeAnexar ? onAttach : null,
+                    ),
+                  // Sem folga externa: o campo do Material já se dá um mínimo de
+                  // 48, o mesmo alvo de toque das caixas ao lado, então ele
+                  // centra sozinho na linha. Medido: somar folga aqui inchava a
+                  // linha para 69px e deixava o texto 13px acima dos botões.
+                  Expanded(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: maxDraftHeight.clamp(48, double.infinity),
+                      ),
+                      child: TextField(
+                        controller: input,
+                        focusNode: focusNode,
+                        minLines: 1,
+                        maxLines: 5,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: TextInputAction.newline,
+                        style: t.serif.copyWith(fontSize: 16, color: t.ink),
+                        cursorColor: t.accent,
+                        // Com aprovação pendente a run está bloqueada: digitar
+                        // outra mensagem só criaria a ilusão de que ela seria
+                        // atendida.
+                        enabled:
+                            conversationReady &&
+                            !awaitingApproval &&
+                            !attachmentBusy &&
+                            !recording,
+                        decoration: InputDecoration(
+                          isCollapsed: true,
+                          border: InputBorder.none,
+                          // A folga de baixo é o que decide onde a linha sendo
+                          // escrita cai, porque um campo colapsado alinha o
+                          // conteúdo pela base.
+                          //
+                          // **Não meça isto pelo centro da caixa do texto.** A
+                          // caixa tem a altura da linha e inclui o espaço do
+                          // descendente, que as letras quase não ocupam, então a
+                          // tinta fica uns 4px acima do centro dela. Medindo o
+                          // centro da caixa cheguei a 12 aqui, e no aparelho o
+                          // texto saiu visivelmente alto; foi o usuário quem
+                          // apontou.
+                          //
+                          // Com 6, medido na tinta da captura a 3x: o `+` centra em
+                          // 2797, o microfone em 2795,5, o enviar em 2797, e o
+                          // texto em 2803. Dois pixels lógicos de diferença, que é
+                          // o mesmo que alinhado.
+                          contentPadding: EdgeInsets.symmetric(
+                            vertical: minimal ? 2 : 6,
+                          ),
+                          hintText: !conversationReady
+                              ? 'A conversa ainda não está disponível…'
+                              : awaitingApproval
+                              ? 'Aguardando sua decisão acima…'
+                              : recording
+                              ? 'Gravando mensagem de voz…'
+                              : attachmentBusy
+                              ? 'Preparando anexos…'
+                              : promptHint,
+                          hintMaxLines: 1,
+                          hintStyle: t.serif.copyWith(
+                            fontSize: 16,
+                            color: t.dim,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-                // A largura do microfone entra e sai animada, senão o botão de
-                // enviar salta de lugar na primeira letra digitada.
-                AnimatedSize(
-                  duration: motionOf(context, HermesMotion.estado),
-                  curve: HermesMotion.curvaPadrao,
-                  alignment: Alignment.centerRight,
-                  child: mostrarMicrofone
-                      ? _ComposerButton(
-                          key: const ValueKey('composer-record'),
-                          icon: Icons.mic_none_rounded,
-                          tooltip: 'Gravar mensagem de voz',
-                          foreground: canCompose ? t.dim : t.faint,
-                          onTap: canCompose ? onToggleRecording : null,
-                        )
-                      : const SizedBox(height: _alvoDeToque),
-                ),
-                Builder(
-                  key: const ValueKey('composer-send'),
-                  builder: (anchor) {
-                    final showStop =
-                        streaming && !commandInput && !showSendMenu;
-                    return _SendButton(
-                      streaming: showStop,
-                      command: commandInput,
-                      awaitingApproval: awaitingApproval,
-                      sendMenu: showSendMenu,
-                      confirmingSend: busySending && !showStop,
-                      enabled:
-                          canSend ||
-                          (showStop && canStop) ||
-                          (showSendMenu && !busySending),
-                      onTap: showSendMenu
-                          ? (busySending
-                                ? null
-                                : () => onBusySend(anchor, canStop: canStop))
-                          : showStop
-                          ? (canStop ? onStop : null)
-                          : (canSend ? onSend : null),
-                    );
-                  },
-                ),
-              ],
+                  // A ação principal mantém a posição quando o microfone sai.
+                  AnimatedSize(
+                    duration: motionOf(context, HermesMotion.estado),
+                    curve: HermesMotion.curvaPadrao,
+                    alignment: Alignment.centerRight,
+                    child: mostrarMicrofone
+                        ? _ComposerButton(
+                            key: const ValueKey('composer-record'),
+                            icon: Icons.mic_none_rounded,
+                            tooltip: 'Gravar mensagem de voz',
+                            foreground: canCompose ? t.dim : t.faint,
+                            onTap: canCompose ? onToggleRecording : null,
+                          )
+                        : const SizedBox(height: _alvoDeToque),
+                  ),
+                  Builder(
+                    key: const ValueKey('composer-send'),
+                    builder: (anchor) {
+                      final showStop =
+                          streaming && !commandInput && !showSendMenu;
+                      return _SendButton(
+                        streaming: showStop,
+                        command: commandInput,
+                        awaitingApproval: awaitingApproval,
+                        sendMenu: showSendMenu,
+                        confirmingSend: busySending && !showStop,
+                        enabled:
+                            canSend ||
+                            (showStop && canStop) ||
+                            (showSendMenu && !busySending),
+                        onTap: showSendMenu
+                            ? (busySending
+                                  ? null
+                                  : () => onBusySend(anchor, canStop: canStop))
+                            : showStop
+                            ? (canStop ? onStop : null)
+                            : (canSend ? onSend : null),
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );
   }
+
+  Future<void> _openComposerActions(
+    BuildContext context,
+    BuildContext anchor, {
+    required bool canAttach,
+  }) async {
+    final tokens = HermesTokens.of(anchor);
+    PopupMenuItem<VoidCallback> item(String label, [VoidCallback? action]) =>
+        PopupMenuItem(
+          value: action,
+          enabled: action != null,
+          child: Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: tokens.serif.copyWith(
+              fontSize: 15,
+              color: action == null ? tokens.dim : tokens.ink,
+            ),
+          ),
+        );
+
+    final action = await _showComposerMenu<VoidCallback>(anchor, [
+      item('Anexar arquivo', canAttach ? onAttach : null),
+      item('Modelo · $modelLabel', onOpenModel),
+      item('Recursos', onOpenResources),
+      item('Máquina', () => context.push('/maquina')),
+      if (minimal && queuedPrompts.isNotEmpty)
+        item(_queuedPromptLabel(queuedPrompts.length)),
+      if (minimal)
+        for (final attachment in attachments)
+          item(
+            'Remover ${attachment.name}',
+            attachmentBusy ? null : () => onRemoveAttachment(attachment.id),
+          ),
+      if (attachmentError case final error?)
+        item('Dispensar aviso: $error', onDismissAttachmentError),
+    ]);
+    if (context.mounted) action?.call();
+  }
 }
 
+String _queuedPromptLabel(int count) =>
+    count == 1 ? '1 mensagem na fila' : '$count mensagens na fila';
+
 class _ComposerQueue extends StatelessWidget {
-  const _ComposerQueue({required this.prompts});
+  const _ComposerQueue({required this.prompts, required this.showPreviews});
 
   final List<GatewayPendingPrompt> prompts;
+  final bool showPreviews;
 
   @override
   Widget build(BuildContext context) {
@@ -1735,36 +1860,35 @@ class _ComposerQueue extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  prompts.length == 1
-                      ? '1 mensagem na fila'
-                      : '${prompts.length} mensagens na fila',
+                  _queuedPromptLabel(prompts.length),
                   style: tokens.serif.copyWith(fontSize: 15, color: tokens.dim),
                 ),
               ),
             ],
           ),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 72),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(left: 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final prompt in prompts)
-                    Text(
-                      _preview(prompt.text),
-                      key: ValueKey(prompt.admissionId),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: tokens.serif.copyWith(
-                        fontSize: 15,
-                        color: tokens.ink,
+          if (showPreviews)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 72),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(left: 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final prompt in prompts)
+                      Text(
+                        _preview(prompt.text),
+                        key: ValueKey(prompt.admissionId),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: tokens.serif.copyWith(
+                          fontSize: 15,
+                          color: tokens.ink,
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -2101,6 +2225,9 @@ class _RecordingBar extends StatelessWidget {
     final t = HermesTokens.of(context);
     final minutes = elapsed.inMinutes.toString().padLeft(2, '0');
     final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+    final compactCancel =
+        MediaQuery.sizeOf(context).width < 360 &&
+        MediaQuery.textScalerOf(context).scale(10) >= 15;
     return _ComposerSurface(
       key: const ValueKey('composer-recording'),
       child: Row(
@@ -2116,16 +2243,26 @@ class _RecordingBar extends StatelessWidget {
               ),
             ),
           ),
-          Text(
-            'GRAVANDO  $minutes:$seconds',
-            style: t.mono.copyWith(
-              fontSize: 10,
-              letterSpacing: 0.75,
-              color: t.ink,
+          Expanded(
+            child: Text(
+              'GRAVANDO  $minutes:$seconds',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: t.mono.copyWith(
+                fontSize: 10,
+                letterSpacing: 0.75,
+                color: t.ink,
+              ),
             ),
           ),
-          const Spacer(),
-          _ComposerTextAction(label: 'Cancelar', onTap: onCancel),
+          if (compactCancel)
+            _ComposerButton(
+              icon: Icons.close_rounded,
+              tooltip: 'Cancelar gravação',
+              onTap: onCancel,
+            )
+          else
+            _ComposerTextAction(label: 'Cancelar', onTap: onCancel),
           _ComposerButton(
             icon: Icons.stop_rounded,
             tooltip: 'Concluir gravação',
@@ -2276,46 +2413,48 @@ class _EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = HermesTokens.of(context);
     return Center(
-      child:
-          Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    UnicodeSpinner(
-                      name: spinner,
-                      size: 30,
-                      color: t.accentInk,
-                      glow: t.accent,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      persona.emptyStateLabel,
-                      style: t.mono.copyWith(
-                        fontSize: 10.5,
-                        letterSpacing: 2.2,
-                        color: t.faint,
+      child: SingleChildScrollView(
+        child:
+            Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      UnicodeSpinner(
+                        name: spinner,
+                        size: 30,
+                        color: t.accentInk,
+                        glow: t.accent,
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'No que estamos trabalhando?',
-                      textAlign: TextAlign.center,
-                      style: t
-                          .serifIn(FontWeight.w500, italic: true)
-                          .copyWith(fontSize: 27, height: 1.25, color: t.ink),
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      Text(
+                        persona.emptyStateLabel,
+                        style: t.mono.copyWith(
+                          fontSize: 10.5,
+                          letterSpacing: 2.2,
+                          color: t.faint,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'No que estamos trabalhando?',
+                        textAlign: TextAlign.center,
+                        style: t
+                            .serifIn(FontWeight.w500, italic: true)
+                            .copyWith(fontSize: 27, height: 1.25, color: t.ink),
+                      ),
+                    ],
+                  ),
+                )
+                .animate()
+                .fadeIn(duration: motionOf(context, HermesMotion.entrada))
+                .slideY(
+                  begin: 0.08,
+                  end: 0,
+                  duration: motionOf(context, HermesMotion.entrada),
+                  curve: HermesMotion.curvaSubida,
                 ),
-              )
-              .animate()
-              .fadeIn(duration: motionOf(context, HermesMotion.entrada))
-              .slideY(
-                begin: 0.08,
-                end: 0,
-                duration: motionOf(context, HermesMotion.entrada),
-                curve: HermesMotion.curvaSubida,
-              ),
+      ),
     );
   }
 }

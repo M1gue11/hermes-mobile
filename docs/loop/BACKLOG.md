@@ -11,13 +11,14 @@ O plano de ataque de produto e interface está em
 
 ## Agora
 
-1. **Aceites restantes.** B0 (Webapp e histórico), A106 (orientação e fila),
+1. **Aceites restantes.** A78 (voz com rascunho), B0 (Webapp e histórico),
+   A106 (orientação e fila),
    A92 (conexão HTTP), A60 (cenários restantes de push), A91 (primeira chave
    SSH), A94 (contrato 0.22.5) e A104 (exportação no iOS). Veja os roteiros
    de aparelho em [USER_TESTING.md](USER_TESTING.md).
 2. **Próximos trabalhos de produto.** Medir B9 para refinar subagentes e
-   preparar o desenho da barra (A105), que inclui voz com texto (A78),
-   controles de envio (A106) e contexto da conversa viva (A98/B10).
+   continuar a barra (A105) com os controles de envio (A106) e o contexto da
+   conversa viva (A98/B10). A primeira entrega responsiva já está no app.
 
 ## Barra de mensagem
 
@@ -52,8 +53,15 @@ O composer fica em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_Compos
   - comportamento responsivo: altura máxima do campo, quebra dos controles em
     tela estreita e com fonte ampliada, alvos de toque de 48 dp.
 
-  O desenho é aprovado pelo usuário antes de mexer no código (desvio de
-  design pede decisão). Critério de aceite: nenhum estado salta ou corta,
+  Primeira entrega aprovada e implementada em 2026-12-12. A barra usa a
+  altura útil do chat para limitar o rascunho e recolher as ações secundárias
+  no menu **Opções da mensagem**. Enviar e o microfone continuam acessíveis
+  durante a edição. Os testes reproduzem teclado e fonte a 180% em retrato
+  estreito e paisagem, incluindo a altura mínima medida no emulador. Ainda
+  faltam o levantamento dos demais estados, a revisão do desenho completo e
+  o indicador de contexto.
+
+  Desvios relevantes de design pedem decisão. Critério de aceite: nenhum estado salta ou corta,
   rascunho e anexos sobrevivem a cada transição, e o leitor de tela anuncia
   cada controle.
 
@@ -62,10 +70,13 @@ O composer fica em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_Compos
   encerramento completo do app. Não gravar prompts não enviados em disco sem
   definir retenção, descarte e privacidade; nunca restaurar por meio de reenvio.
 
-- [ ] **A78 Gravar voz com texto já digitado.** Seleção múltipla aceita por
-  Miguel em 2026-12-05. No desenho de A105, manter o microfone acessível
-  quando há texto e o envio como ação principal. A transcrição entra antes da
-  legenda. Validar que o texto é preservado após gravar ou cancelar.
+- [~] **A78 Gravar voz com texto já digitado.** Seleção múltipla aceita por
+  Miguel em 2026-12-05. Desde 2026-12-12, o microfone fica disponível com
+  rascunho preenchido. O teste de widget confirma que cancelar ou concluir
+  preserva o rascunho e o envio põe a transcrição antes da legenda, junto com
+  o arquivo anexado. O gravador nativo no emulador confirmou cancelamento e
+  conclusão com o rascunho preservado. Falta aceite em aparelho com
+  transcrição e envio pelo servidor do usuário.
 
 - [~] **A106 Orientar e enfileirar mensagens durante o turno.** Desde 2026-12-02
   (commit `019d4d7`), a barra oferece **Orientar agora** para intervir no turno em
@@ -131,6 +142,12 @@ O composer fica em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_Compos
   e assets visuais críticos com licença/proveniência e verificar uma primeira
   abertura sem rede: a interface não deve depender de baixar fontes.
 
+  A APK inclui as oito faces usadas de Newsreader e JetBrains Mono e as
+  licenças OFL. O teste carrega todas as faces com downloads desabilitados,
+  e a APK abriu no emulador em modo avião com Wi-Fi e dados desligados.
+  Restam as decisões de identificação, assinatura e distribuição, além da
+  validação de primeira instalação sem rede em aparelho físico.
+
 ## Produto e interface
 
 - [ ] **A76 Ajustar o Markdown das ações no estilo Obsidian.** Reproduzir com
@@ -171,14 +188,23 @@ O composer fica em `chat_screen.dart` (`_Composer`, `_ComposerSurface`, `_Compos
     DevTools com o mesmo roteiro de chat longo, scroll, streaming e abertura
     de sheet; capturas por si só não validam fluidez.
 
-- [ ] **A112 Criar baseline visual reproduzível da UI Flutter.** Reutilizar
+- [~] **A112 Criar baseline visual reproduzível da UI Flutter.** Reutilizar
   o [showcase Markdown](../../assets/dev/obsidian_markdown_renderer_showcase.md)
   e fixtures determinísticas para comparar capturas de chat, lista, composer
   e sheets em larguras e escalas de texto representativas. Começar pelo
   comparativo de A111 e pela regressão de seleção contínua em uma resposta
   (parágrafo → lista → código) durante streaming; preservar a seleção, a
   posição de leitura e a ordem do texto copiado. Capturas e diffs/goldens
-  determinísticos são o critério inicial; juiz visual local é opcional e
+  determinísticos são o critério inicial. Desde 2026-12-12, um teste seleciona
+  parágrafo, lista e código, amplia a resposta e confere o texto copiado e a
+  posição da rolagem. A seleção por toque agora rola a conversa ao arrastar
+  a alça acima ou abaixo da área de leitura. Testes de widget copiam trechos
+  antes fora do viewport, e o gesto foi observado no Android em uma resposta
+  sintética de 70 parágrafos. A referência inclui oito imagens da lista, do
+  chat, da barra com teclado simulado e da folha Recursos, em 390 dp com fonte
+  a 100% e 320 dp com fonte a 180%. A mesma fixture roda no emulador e no teste.
+  A comparação exata e a atualização estão em [SMOKE.md](SMOKE.md). A medição
+  visual das variantes de textura segue em A111. Juiz visual local é opcional e
   não substitui revisão em aparelho. Não reabrir o port Capacitor nem criar
   uma fila separada de fidelidade visual ao Claude: a referência corrente de
   Markdown é o Manuscrito/Obsidian, com regressões funcionais em A76.

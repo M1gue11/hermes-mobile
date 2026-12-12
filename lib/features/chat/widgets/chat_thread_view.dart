@@ -49,45 +49,55 @@ class _ChatThreadViewState extends State<ChatThreadView> {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ChatThreadScrollState>(
       valueListenable: widget.scroll.state,
-      builder: (context, scrollState, _) => Stack(
-        children: [
-          Align(
-            alignment: Alignment.topCenter,
-            child: NotificationListener<ScrollMetricsNotification>(
-              onNotification: (notification) {
-                if (notification.depth == 0) {
-                  widget.scroll.syncFollowToEnd();
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: NotificationListener<ScrollMetricsNotification>(
+          onNotification: (notification) {
+            if (notification.depth == 0) {
+              widget.scroll.syncFollowToEnd();
+            }
+            return false;
+          },
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification.depth != 0) return false;
+              final directDragStart =
+                  notification is ScrollStartNotification &&
+                  notification.dragDetails != null;
+              final directDragUpdate =
+                  notification is ScrollUpdateNotification &&
+                  notification.dragDetails != null;
+              if (directDragStart || directDragUpdate) {
+                widget.scroll.pauseFollowing();
+              }
+              return false;
+            },
+            // O Scrollable precisa estar dentro da área de seleção para
+            // rolar enquanto a alça é arrastada além do viewport.
+            child: SelectionArea(
+              onSelectionChanged: (selection) {
+                if (selection?.plainText.isNotEmpty == true) {
+                  widget.scroll.pauseFollowing();
                 }
-                return false;
               },
-              child: NotificationListener<ScrollNotification>(
-                onNotification: (notification) {
-                  if (notification.depth != 0) return false;
-                  final directDragStart =
-                      notification is ScrollStartNotification &&
-                      notification.dragDetails != null;
-                  final directDragUpdate =
-                      notification is ScrollUpdateNotification &&
-                      notification.dragDetails != null;
-                  if (directDragStart || directDragUpdate) {
-                    widget.scroll.pauseFollowing();
-                  }
-                  return false;
-                },
-                child: ListView.builder(
-                  key: const ValueKey('chat-thread'),
-                  controller: widget.scroll.position,
-                  shrinkWrap: widget.messageCount <= _topAlignedMessageLimit,
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
-                  itemCount: widget.messageCount + 1,
-                  itemBuilder: (context, chronologicalIndex) =>
-                      widget.itemBuilder(context, chronologicalIndex),
-                ),
+              child: ListView.builder(
+                key: const ValueKey('chat-thread'),
+                controller: widget.scroll.position,
+                shrinkWrap: widget.messageCount <= _topAlignedMessageLimit,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+                itemCount: widget.messageCount + 1,
+                itemBuilder: (context, chronologicalIndex) =>
+                    widget.itemBuilder(context, chronologicalIndex),
               ),
             ),
           ),
+        ),
+      ),
+      builder: (context, scrollState, child) => Stack(
+        children: [
+          child!,
           Positioned(
             right: 14,
             bottom: 12,

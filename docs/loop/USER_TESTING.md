@@ -43,6 +43,20 @@ prompt uma vez. O modo legado passou a validação do adaptador contra o
 - Interrompa a conexão e reconecte; confira que o texto não foi enviado outra vez.
 - Prepare um anexo simples e envie uma mensagem que o referencia.
 
+## [ ] A105/A78 — barra compacta e voz com rascunho
+
+No emulador, uma conversa sintética confirmou o menu em paisagem, Enviar e
+o microfone com pouca altura e o rascunho preservado ao cancelar e concluir
+a gravação nativa. Transcrição e envio no servidor ainda exigem aceite.
+
+- Em tela estreita, use fonte a 180%, abra o teclado e digite um rascunho de
+  várias linhas. Repita em paisagem. Confira Enviar e o microfone acima do
+  teclado, o rascunho rolável e o acesso a Modelo, Recursos e Máquina no menu.
+- Com texto e arquivo anexado, grave e cancele. Confira que o rascunho e o
+  arquivo permanecem. Grave de novo, conclua e envie. Confira que a mensagem
+  tem o arquivo e inclui a transcrição antes do texto digitado.
+- Confira com TalkBack as ações do menu, Gravar, Cancelar, Concluir e Enviar.
+
 ## [ ] A106 — orientar o turno e enfileirar mensagens
 
 - Durante uma resposta, envie um texto com **Orientar agora**. Confira a

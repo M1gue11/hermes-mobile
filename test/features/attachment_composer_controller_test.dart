@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -306,6 +307,29 @@ void main() {
     expect(gateway.transcribedNames, ['voz.m4a']);
   });
 
+  test(
+    'descartar o composer enquanto o microfone abre cancela a gravação',
+    () async {
+      final permission = Completer<void>();
+      final source = _FakeAttachmentSource()..pendingStart = permission.future;
+      final container = _container(
+        source: source,
+        gateway: _FakeGatewayRepository(),
+      );
+      final controller = container.read(
+        attachmentComposerControllerProvider.notifier,
+      );
+      final starting = controller.startRecording();
+      expect(container.read(attachmentComposerControllerProvider).busy, isTrue);
+
+      container.dispose();
+      permission.complete();
+      await starting;
+
+      expect(source.recording, isFalse);
+      expect(source.cancellations, 1);
+    },
+  );
   test('o composer descartado não deixa o microfone ligado', () async {
     final source = _FakeAttachmentSource(recorded: _audio());
     final container = _container(
@@ -360,6 +384,7 @@ final class _FakeAttachmentSource implements AttachmentSource {
   final ComposerAttachment? picked;
   final ComposerAttachment? recorded;
   AttachmentSelection? batch;
+  Future<void>? pendingStart;
   bool recording = false;
   int cancellations = 0;
   final List<String> discardedIds = [];
@@ -394,14 +419,14 @@ final class _FakeAttachmentSource implements AttachmentSource {
     picks++;
     if (batch case final selection?) return selection;
     final item = queue.isEmpty ? picked : queue.removeAt(0);
-    return (
-      attachments: <ComposerAttachment>[?item],
-      errors: <String>[],
-    );
+    return (attachments: <ComposerAttachment>[?item], errors: <String>[]);
   }
 
   @override
-  Future<void> startRecording() async => recording = true;
+  Future<void> startRecording() async {
+    if (pendingStart case final pending?) await pending;
+    recording = true;
+  }
 
   @override
   Future<ComposerAttachment?> stopRecording() async {

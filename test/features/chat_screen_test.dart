@@ -1,4 +1,7 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_mobile/core/theme/app_theme.dart';
@@ -43,6 +46,149 @@ class _ApiWithoutStop extends FakeHermesRepository {
 }
 
 void main() {
+  for (final towardStart in [true, false]) {
+    final direction = towardStart ? 'acima' : 'abaixo';
+    testWidgets('arrastar a alça rola e copia texto $direction do viewport', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 720);
+      addTearDown(tester.view.reset);
+      String? copied;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map<Object?, Object?>)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      String paragraphAt(int index) => 'Parágrafo $index para selecionar.';
+      final markdown = List.generate(36, paragraphAt).join('\n\n');
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatControllerProvider.overrideWithValue(
+              ChatState(
+                messages: [
+                  AssistantMessage(
+                    id: 'long',
+                    phase: ChatPhase.done,
+                    text: markdown,
+                  ),
+                  const UserMessage(
+                    id: 'tail',
+                    text: 'Outra mensagem',
+                    time: '09:30',
+                  ),
+                ],
+              ),
+            ),
+            hermesRepositoryProvider.overrideWithValue(FakeHermesRepository()),
+          ],
+          child: MaterialApp(theme: AppTheme.build(), home: const ChatScreen()),
+        ),
+      );
+      for (var frame = 0; frame < 12; frame++) {
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+
+      final thread = find.byKey(const ValueKey('chat-thread'));
+      final scroll = tester.widget<ListView>(thread).controller!;
+      if (!towardStart) {
+        await tester.drag(thread, const Offset(0, 220));
+        await tester.pump(const Duration(milliseconds: 300));
+        scroll.jumpTo(scroll.position.minScrollExtent);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      final viewport = tester.getRect(thread);
+      final before = scroll.offset;
+      final response = tester.allRenderObjects
+          .whereType<RenderParagraph>()
+          .where(
+            (render) => render.text.toPlainText().startsWith('Parágrafo '),
+          );
+      final start = response.firstWhere(
+        (render) =>
+            render.text.toPlainText() == paragraphAt(towardStart ? 33 : 1),
+      );
+      bool outsideViewport(RenderParagraph render) {
+        final bounds = render.localToGlobal(Offset.zero) & render.size;
+        return towardStart
+            ? bounds.bottom < viewport.top
+            : bounds.top > viewport.bottom;
+      }
+
+      final outside = towardStart
+          ? response.lastWhere(outsideViewport)
+          : response.firstWhere(outsideViewport);
+      final outsideLabel = outside.text.toPlainText().split(' para').first;
+      final word = start
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: 9),
+          )
+          .first;
+      final point = start.localToGlobal(word.toRect().center);
+      expect(viewport.contains(point), isTrue);
+      await tester.longPressAt(point);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(start.selections.single.isCollapsed, isFalse);
+
+      final handles = find.descendant(
+        of: find.byType(CompositedTransformFollower),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is RawGestureDetector &&
+              widget.gestures.containsKey(PanGestureRecognizer),
+        ),
+      );
+      expect(handles, findsNWidgets(2));
+      final handle = tester.getCenter(
+        towardStart ? handles.first : handles.last,
+      );
+      final drag = await tester.startGesture(handle);
+      await drag.moveBy(Offset(0, towardStart ? -30 : 30));
+      await tester.pump();
+      await drag.moveTo(
+        Offset(
+          handle.dx + (towardStart ? 20 : 0),
+          towardStart ? viewport.top - 60 : viewport.bottom + 60,
+        ),
+      );
+      for (var frame = 0; frame < 24; frame++) {
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(
+        scroll.offset,
+        towardStart ? lessThan(before - 100) : greaterThan(before + 100),
+      );
+      await drag.up();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.tap(find.text('Copy'));
+      await tester.pump();
+      expect(copied, contains(outsideLabel));
+      expect(copied, contains('Parágrafo ${towardStart ? 32 : 2}'));
+      expect(
+        tester
+            .widget<IgnorePointer>(
+              find
+                  .ancestor(
+                    of: find.byKey(const ValueKey('jump-to-end')),
+                    matching: find.byType(IgnorePointer),
+                  )
+                  .first,
+            )
+            .ignoring,
+        isFalse,
+      );
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 1));
+    });
+  }
   testWidgets('A79: Parar do gateway funciona sem run_stop na API', (
     tester,
   ) async {

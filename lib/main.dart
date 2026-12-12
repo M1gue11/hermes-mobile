@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 import 'core/config/hermes_connection.dart';
 import 'core/config/transport_security.dart';
@@ -33,6 +36,15 @@ Future<void> main(List<String> args) async {
     await runPushBackground();
     return;
   }
+  GoogleFonts.config.allowRuntimeFetching = false;
+  LicenseRegistry.addLicense(() async* {
+    for (final family in ['Newsreader', 'JetBrainsMono']) {
+      final license = await rootBundle.loadString(
+        'assets/fonts/$family-OFL.txt',
+      );
+      yield LicenseEntryWithLineBreaks([family], license);
+    }
+  });
   StoredAppSettings? settings;
   try {
     settings = await const SecureAppSettingsStore().read();

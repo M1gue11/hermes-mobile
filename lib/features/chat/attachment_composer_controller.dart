@@ -108,10 +108,20 @@ class AttachmentComposerController extends _$AttachmentComposerController {
     if (state.busy || state.recording) return;
     final full = composerBudgetProblem(state.attachments);
     if (full != null) return _setError(full);
+    state = (
+      attachments: state.attachments,
+      recording: false,
+      busy: true,
+      error: null,
+    );
     try {
       final source = ref.read(attachmentSourceProvider);
       _source = source;
       await source.startRecording();
+      if (!ref.mounted) {
+        await source.cancelRecording();
+        return;
+      }
       state = (
         attachments: state.attachments,
         recording: true,
@@ -119,9 +129,9 @@ class AttachmentComposerController extends _$AttachmentComposerController {
         error: null,
       );
     } on GatewayOperationException catch (error) {
-      _setError(error.message);
+      if (ref.mounted) _setError(error.message);
     } catch (_) {
-      _setError('Não foi possível iniciar a gravação.');
+      if (ref.mounted) _setError('Não foi possível iniciar a gravação.');
     }
   }
 

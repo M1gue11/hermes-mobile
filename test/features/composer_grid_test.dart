@@ -26,8 +26,13 @@ const _enviar = ValueKey('composer-send');
 /// O mínimo do Android, que cobre os 44 do iOS.
 const _alvo = 48.0;
 
-Future<void> _abrir(WidgetTester tester, {ChatState? state}) async {
-  tester.view.physicalSize = const Size(1344, 2992);
+Future<void> _abrir(
+  WidgetTester tester, {
+  ChatState? state,
+  Size size = const Size(448, 2992 / 3),
+  double textScale = 1,
+}) async {
+  tester.view.physicalSize = size * 3;
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -41,7 +46,16 @@ Future<void> _abrir(WidgetTester tester, {ChatState? state}) async {
         ),
         hermesRepositoryProvider.overrideWithValue(FakeHermesRepository()),
       ],
-      child: MaterialApp(theme: AppTheme.build(), home: const ChatScreen()),
+      child: MaterialApp(
+        theme: AppTheme.build(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: const ChatScreen(),
+      ),
     ),
   );
   await tester.pump();
@@ -177,20 +191,58 @@ void main() {
     await _fechar(tester);
   });
 
-  testWidgets('o microfone sai quando há o que enviar', (tester) async {
-    await _abrir(tester);
-    expect(find.byKey(_gravar), findsOneWidget);
+  for (final (size, keyboard) in [
+    (const Size(320, 640), 300.0),
+    (const Size(740, 360), 180.0),
+    (const Size(640, 320), 235.0),
+  ]) {
+    testWidgets('rascunho e Enviar cabem com teclado em $size a 180%', (
+      tester,
+    ) async {
+      await _abrir(tester, size: size, textScale: 1.8);
+      final field = find.byType(TextField).last;
+      final draft = List.filled(45, 'rascunho longo').join(' ');
+      await tester.enterText(field, draft);
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard * 3);
+      await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextField).last, 'oi');
+      final keyboardTop = size.height - keyboard;
+      expect(tester.takeException(), isNull);
+      expect(tester.getRect(find.byKey(_enviar)).bottom, lessThan(keyboardTop));
+      expect(find.byKey(_enviar).hitTestable(), findsOneWidget);
+      expect(find.byKey(_gravar).hitTestable(), findsOneWidget);
+      expect(tester.widget<TextField>(field).controller!.text, draft);
+
+      await tester.tap(find.byTooltip('Opções da mensagem'));
+      await tester.pumpAndSettle();
+      expect(find.text('Recursos'), findsOneWidget);
+      expect(find.text('Máquina'), findsOneWidget);
+      expect(find.text('Anexar arquivo'), findsOneWidget);
+      Navigator.of(tester.element(field)).pop();
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<TextField>(field).controller!.text, draft);
+      expect(find.byKey(_enviar).hitTestable(), findsOneWidget);
+      await _fechar(tester);
+    });
+  }
+
+  testWidgets('conversa vazia permite digitar com teclado em paisagem', (
+    tester,
+  ) async {
+    await _abrir(
+      tester,
+      size: const Size(740, 360),
+      textScale: 1.8,
+      state: const ChatState(),
+    );
+    await tester.enterText(find.byType(TextField).last, 'Mensagem nova');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 540);
     await tester.pumpAndSettle();
 
-    expect(
-      find.byKey(_gravar),
-      findsNothing,
-      reason:
-          'com texto, a ação da vez é enviar, e duas ofertas disputam o dedo',
-    );
-    expect(tester.getSize(find.byKey(_enviar)), const Size(_alvo, _alvo));
+    expect(find.byKey(_enviar).hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await _fechar(tester);
   });
 }

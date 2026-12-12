@@ -6,10 +6,35 @@ afetado.
 
 ## Checkpoint
 
+- Em 2026-12-12, a referência de UI do A112 ganhou oito capturas versionadas
+  da lista, do chat, da barra e de Recursos, com comparação pixel a pixel.
+  A fixture revelou estouro no status do gateway e quebra no título da lista.
+  O cabeçalho da lista passa a empilhar ações quando falta espaço, e o chat
+  reaproveita o espaço ao lado de Voltar em telas estreitas. Os dois foram
+  conferidos no Pixel 10 Pro XL a 320 dp e fonte a 180%. A comparação, a
+  análise e a suíte de 980 testes passaram. Roteiro em [SMOKE.md](SMOKE.md).
+
+- Em 2026-12-12, A112 ganhou rolagem automática ao estender uma seleção
+  de texto para fora da área visível. Testes cobrem as duas direções e a
+  cópia do trecho antes fora da tela. O arraste foi conferido no emulador.
+  A APK passou a incluir as oito faces usadas pelas duas famílias (A93),
+  com carregamento de fontes sem busca pela rede e licenças incluídas. A
+  abertura a frio ocorreu no emulador com Wi-Fi e dados desligados.
+
+- Em 2026-12-12, entrou a primeira entrega de A105, com barra compacta em
+  altura reduzida e rascunho rolável, e a implementação de voz com texto
+  de A78. A112 ganhou uma regressão de seleção entre blocos no streaming.
+  No Pixel 10 Pro XL, a fonte a 180% com teclado encaixado em paisagem
+  expôs mais 30 dp de corte. A correção foi conferida em uma janela com a
+  mesma altura útil no emulador e em teste de widget com o inset simulado.
+  O gravador Android preservou o rascunho no cancelamento e na conclusão,
+  com áudio anexado ao concluir. O smoke usou uma conversa sintética local.
+  Os aceites que exigem aparelho estão em [USER_TESTING.md](USER_TESTING.md).
+
 - Em 2026-12-05, Miguel confirmou em aparelho o download de arquivos (A104),
   a seleção múltipla (A78), a recusa do Parar (A79), a retomada da conversa
   (A77) e o descarte da gravação ao sair (A89). Os aceites estão no vault.
-  Exportação de downloads no iOS e voz com texto digitado seguem na fila.
+  Exportação de downloads no iOS segue na fila de aceites.
 - Em 2026-12-02, a `dev` ganhou orientação e fila durante o turno (A106) e
   sincronização de aprovações e esclarecimentos com o gateway. A adaptação
   Webapp com session authority já passou pelo emulador Android. O
